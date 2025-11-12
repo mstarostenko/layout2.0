@@ -193,16 +193,6 @@ Every mutation includes:
 - No persistence layer
 - **Next step:** Add database (PostgreSQL, MongoDB, etc.)
 
-### 4. No Authentication
-- Uses placeholder user ID
-- Anyone can modify any board
-- **Next step:** Add JWT/session authentication
-
-### 5. No Authorization
-- No ownership checks
-- No permission system
-- **Next step:** Implement board ownership and access control
-
 ## 🚀 Next Steps
 
 ### Immediate (Recommended Order)
@@ -237,23 +227,17 @@ Every mutation includes:
    - Replace in-memory store with DB queries
    - Add connection pooling
 
-5. **Add Authentication & Authorization**
-   - Implement JWT tokens
-   - Add user management
-   - Board ownership model
-   - Permission checks in resolvers
-
-6. **Add Rate Limiting**
+5. **Add Rate Limiting**
    - Prevent abuse
    - Protect against DoS
    - Per-user limits
 
-7. **Add Caching**
+6. **Add Caching**
    - Redis for board state
    - Reduce database load
    - Faster reads
 
-8. **Add Monitoring**
+7. **Add Monitoring**
    - Request logging
    - Performance metrics
    - Error tracking (Sentry)
@@ -364,7 +348,7 @@ The backend GraphQL API is **fully functional** for core operations:
 ✅ **Conflict detection works** - Version-based CAS
 ✅ **Type-safe** - Full TypeScript coverage
 ✅ **Tested** - All core features verified
-✅ **Production-ready architecture** - Ready for database and auth
+✅ **Production-ready architecture** - Ready for database integration
 
 🔄 **Partially implemented:**
 - Subscriptions infrastructure (needs WebSocket)
@@ -375,4 +359,3 @@ The backend GraphQL API is **fully functional** for core operations:
 2. WebSocket subscriptions
 3. Complete swap implementation
 4. Database persistence
-5. Authentication & authorization

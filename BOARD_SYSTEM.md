@@ -20,9 +20,14 @@ The Board system is a collaborative tile management interface where users can:
 - **TailwindCSS** - Styling
 - **dnd-kit** (to be integrated) - Drag and drop
 
-### Backend (Not Implemented Yet)
-- **GraphQL API** - Queries, mutations, and subscriptions
-- **WebSocket** - Real-time collaboration via subscriptions
+### Backend (✅ Implemented)
+- **Apollo Server** - GraphQL API with queries, mutations, and subscriptions
+- **In-Memory Store** - Data store with seed data (board-1, tiles A-F)
+- **Version-Based CAS** - Conflict detection and resolution
+- **Apollo Sandbox** - Interactive GraphQL IDE at `/graphql`
+- **WebSocket** - ⚠️ PubSub infrastructure ready, WebSocket server pending
+
+For complete backend documentation, see [BACKEND_IMPLEMENTATION.md](./BACKEND_IMPLEMENTATION.md)
 
 ## 📁 Project Structure
 
@@ -49,10 +54,17 @@ app/
 ├── utils/                    # Utility functions
 │   └── board.ts              # Board manipulation utilities
 │
-├── graphql/                  # GraphQL layer
+├── graphql/                  # GraphQL layer (Client & Schema)
 │   ├── schema.graphql        # API contract
 │   ├── client.ts             # Apollo Client setup
 │   └── operations.ts         # Queries/mutations
+│
+├── server/                   # Backend (NEW!)
+│   ├── graphql/
+│   │   ├── apollo.ts         # Apollo Server setup
+│   │   ├── resolvers.ts      # GraphQL resolvers
+│   │   └── store.ts          # In-memory data store
+│   └── index.ts              # Hono server with GraphQL endpoint
 │
 └── routes/
     └── board.$boardId.tsx    # Board page route
@@ -171,6 +183,36 @@ const {
 
 ## 🔌 GraphQL Integration
 
+### Apollo Sandbox (Interactive Testing)
+
+The backend includes an embedded Apollo Sandbox for testing and exploring the API:
+
+**Access:** Navigate to `http://localhost:4280/graphql` (or next available port) in your browser
+
+**Features:**
+- 🔍 Auto-complete for queries and mutations
+- 📖 Schema documentation and introspection
+- 🎨 Syntax highlighting and formatting
+- 📝 Variable support
+- 🧪 Query history
+
+**Quick Test Query:**
+```graphql
+query GetBoard {
+  board(id: "board-1") {
+    id
+    version
+    width
+    height
+    cells {
+      x
+      y
+      tileId
+    }
+  }
+}
+```
+
 ### Queries
 ```graphql
 query GetBoard($id: ID!) {
@@ -214,17 +256,18 @@ The following features are **planned but not implemented**:
   - Custom collision detection for multi-cell tiles
   - Drag overlay for visual feedback
 
-### 2. Swap Modes
+### 2. Swap Tile Implementation
+- **Backend resolver**: Currently throws "Not implemented" error
 - **Without maintaining size**: Tiles adopt each other's sizes
 - **With maintaining size**: Tiles keep sizes, need matching area
 - **Hotkey detection**: Hold key while dragging to switch modes
+- See [BACKEND_IMPLEMENTATION.md](./BACKEND_IMPLEMENTATION.md#2-swaptiles-not-implemented) for details
 
-### 3. Backend GraphQL API
-- Implement resolvers for queries/mutations
-- Set up WebSocket server for subscriptions
-- Add authentication/authorization
-- Implement conflict resolution logic
-- Database persistence
+### 3. WebSocket Subscriptions
+- **PubSub infrastructure**: ✅ Ready
+- **WebSocket server**: Need to add `ws` library to Hono
+- **Client subscription**: Commented out, ready to enable
+- See [BACKEND_IMPLEMENTATION.md](./BACKEND_IMPLEMENTATION.md#1-no-websocket-subscriptions-yet) for details
 
 ### 4. Advanced Features
 - Multi-tile swap detection (e.g., 1×2 ↔ 1×1 + 1×1)
@@ -232,6 +275,7 @@ The following features are **planned but not implemented**:
 - Board history/audit log
 - User presence indicators
 - Cursor tracking for collaborators
+- Database persistence (currently in-memory store)
 
 ## 🧪 Testing
 
@@ -249,33 +293,51 @@ tests/
 ## 🐛 Known Limitations
 
 1. **No drag-and-drop yet** - UI is click-based for now
-2. **Simplified swap logic** - Full swap implementation (with size maintain) is TODO
-3. **No backend** - GraphQL endpoints return mock data / errors
-4. **No authentication** - User ID is not tracked
-5. **No persistence** - Board state is in-memory only
-6. **Cell size is hardcoded** - 100px × 100px cells
+2. **Swap tiles not implemented** - Backend resolver throws error
+3. **WebSocket subscriptions pending** - PubSub ready, need WebSocket server
+4. **No persistence** - Board state is in-memory only (lost on restart)
+5. **Cell size is hardcoded** - 100px × 100px cells
+6. **Frontend not fully integrated** - UI components ready, needs testing with live backend
 
 ## 📚 Next Steps
 
-1. **Backend Implementation**
-   - Set up GraphQL server (Apollo Server recommended)
-   - Implement resolvers with database
-   - Add WebSocket support for subscriptions
-   - Implement conflict resolution on server
+### Immediate Priority
+
+1. **Frontend Integration Testing** ⚡
+   - Start dev server: `pnpm dev`
+   - Navigate to `/board/board-1` in browser
+   - Test board loading and rendering
+   - Test placing tiles via UI
+   - Verify optimistic updates work correctly
+   - Test conflict detection and rollback
 
 2. **Drag-and-Drop Integration**
    - Install and configure dnd-kit
    - Wrap components with DndContext
-   - Implement custom collision detection
+   - Implement custom collision detection for multi-cell tiles
    - Add drag preview/overlay
+   - Connect to `placeTile` mutation
 
-3. **Swap Logic**
-   - Implement full swap algorithm
-   - Add area-matching detection
-   - Handle contiguous tile groups
+3. **WebSocket Subscriptions**
+   - Install `ws` and `@types/ws`
+   - Add WebSocket server to Hono
+   - Enable client-side subscription code
+   - Test real-time collaboration with multiple browser tabs
+
+4. **Complete Swap Implementation**
+   - Implement swap without size maintain
+   - Implement swap with size maintain (area matching)
    - Add hotkey detection for mode switching
+   - See [BACKEND_IMPLEMENTATION.md](./BACKEND_IMPLEMENTATION.md#3-complete-swaptiles-implementation)
 
-4. **Polish & Testing**
+### Future Enhancements
+
+5. **Database Persistence**
+   - Choose database (PostgreSQL recommended)
+   - Create schema/migrations
+   - Replace in-memory store with DB queries
+
+6. **Polish & Testing**
    - Write unit tests for utilities
    - Write integration tests for hooks
    - Add E2E tests with Playwright
