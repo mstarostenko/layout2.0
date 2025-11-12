@@ -2,6 +2,8 @@
  * Component representing a single tile in the TileExplorer
  */
 
+import { useDraggable } from "@dnd-kit/core"
+import { CSS } from "@dnd-kit/utilities"
 import type { Tile } from "~/types/board"
 
 interface TileItemProps {
@@ -9,12 +11,29 @@ interface TileItemProps {
 	isDragging?: boolean
 }
 
-export function TileItem({ tile, isDragging }: TileItemProps) {
+export function TileItem({ tile, isDragging: isDraggingProp }: TileItemProps) {
+	const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
+		id: tile.id,
+		data: {
+			type: "tile",
+			tile,
+		},
+	})
+
+	const style = {
+		transform: CSS.Translate.toString(transform),
+		opacity: isDragging ? 0.5 : 1,
+	}
+
 	return (
 		<div
-			className={`w-full cursor-grab rounded-lg border-2 border-gray-300 bg-white p-4 transition-all hover:border-blue-400 hover:shadow-md active:cursor-grabbing ${isDragging ? "scale-95 opacity-50" : ""}
+			ref={setNodeRef}
+			style={style}
+			className={`w-full cursor-grab rounded-lg border-2 border-gray-300 bg-white p-4 transition-all hover:border-blue-400 hover:shadow-md active:cursor-grabbing ${isDragging || isDraggingProp ? "scale-95 opacity-50" : ""}
       `}
 			data-tile-id={tile.id}
+			{...listeners}
+			{...attributes}
 		>
 			<div className="flex items-center justify-between">
 				<div className="flex items-center gap-3">

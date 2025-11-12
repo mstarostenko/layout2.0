@@ -20,25 +20,27 @@ The Board system is a collaborative tile management interface where users can:
 - **TailwindCSS** - Styling
 - **dnd-kit** (to be integrated) - Drag and drop
 
-### Backend (✅ Implemented)
-- **Apollo Server** - GraphQL API with queries, mutations, and subscriptions
+### Backend (✅ Implemented - Standalone Nest.js Service)
+- **Nest.js + Apollo Server** - Standalone GraphQL API service
+- **Independent Server** - Runs on port 4000 (separate from frontend)
 - **In-Memory Store** - Data store with seed data (board-1, tiles A-F)
 - **Version-Based CAS** - Conflict detection and resolution
-- **Apollo Sandbox** - Interactive GraphQL IDE at `/graphql`
+- **Apollo Sandbox** - Interactive GraphQL IDE at `http://localhost:4000/graphql`
 - **WebSocket** - ⚠️ PubSub infrastructure ready, WebSocket server pending
+- **CORS Enabled** - Configured for local development
 
 For complete backend documentation, see [BACKEND_IMPLEMENTATION.md](./BACKEND_IMPLEMENTATION.md)
 
 ## 📁 Project Structure
 
 ```
-app/
+app/                          # Frontend (React Router v7)
 ├── components/board/          # UI components
 │   ├── Board.tsx             # Main board grid
-│   ├── BoardCell.tsx         # Individual grid cell
+│   ├── BoardCell.tsx         # Individual grid cell (droppable)
 │   ├── BoardTile.tsx         # Tile on the board
 │   ├── TileExplorer.tsx      # Sidebar with available tiles
-│   ├── TileItem.tsx          # Tile in the explorer
+│   ├── TileItem.tsx          # Tile in the explorer (draggable)
 │   └── index.ts              # Barrel exports
 │
 ├── hooks/                    # React hooks
@@ -54,20 +56,31 @@ app/
 ├── utils/                    # Utility functions
 │   └── board.ts              # Board manipulation utilities
 │
-├── graphql/                  # GraphQL layer (Client & Schema)
-│   ├── schema.graphql        # API contract
+├── graphql/                  # GraphQL client layer
+│   ├── schema.graphql        # API contract (reference)
 │   ├── client.ts             # Apollo Client setup
 │   └── operations.ts         # Queries/mutations
 │
-├── server/                   # Backend (NEW!)
-│   ├── graphql/
-│   │   ├── apollo.ts         # Apollo Server setup
-│   │   ├── resolvers.ts      # GraphQL resolvers
-│   │   └── store.ts          # In-memory data store
-│   └── index.ts              # Hono server with GraphQL endpoint
+├── server/                   # Frontend SSR server (Hono)
+│   ├── context.ts            # Server context
+│   └── index.ts              # Hono server (minimal)
 │
 └── routes/
     └── board.$boardId.tsx    # Board page route
+
+api/                          # Backend API Service (Nest.js)
+├── src/
+│   ├── main.ts               # Nest.js entry point
+│   ├── app.module.ts         # Root module
+│   └── board/
+│       ├── board.module.ts   # Board feature module
+│       ├── board.resolver.ts # GraphQL resolvers
+│       ├── board.store.ts    # In-memory data store
+│       ├── board.types.ts    # TypeScript types
+│       └── schema.graphql    # GraphQL schema
+├── package.json
+├── tsconfig.json
+└── nest-cli.json
 ```
 
 ## 🔑 Key Concepts
@@ -149,9 +162,26 @@ Uses GraphQL subscriptions via WebSocket:
 
 ## 🚀 Usage
 
+### Starting the Application
+
+**Start both frontend and API services:**
+```bash
+pnpm dev
+```
+
+This runs both services concurrently:
+- **Frontend**: `http://localhost:4283/` (or next available port)
+- **API**: `http://localhost:4000/graphql`
+
+**Or start services individually:**
+```bash
+pnpm dev:api   # API only (port 4000)
+pnpm dev:web   # Frontend only
+```
+
 ### Accessing the Board Page
 
-Navigate to `/board/:boardId` to view a specific board.
+Navigate to `http://localhost:4283/board/:boardId` to view a specific board.
 
 ### Main Hook: `useBoard`
 
@@ -185,9 +215,9 @@ const {
 
 ### Apollo Sandbox (Interactive Testing)
 
-The backend includes an embedded Apollo Sandbox for testing and exploring the API:
+The backend includes Apollo Sandbox for testing and exploring the API:
 
-**Access:** Navigate to `http://localhost:4280/graphql` (or next available port) in your browser
+**Access:** Navigate to `http://localhost:4000/graphql` in your browser
 
 **Features:**
 - 🔍 Auto-complete for queries and mutations
@@ -247,14 +277,18 @@ subscription BoardUpdated($boardId: ID!) {
 
 The following features are **planned but not implemented**:
 
-### 1. Drag and Drop
-- **Library**: dnd-kit
-- **Components needed**:
-  - `DndContext` wrapper
-  - `Draggable` for tiles
-  - `Droppable` for cells
+### 1. Drag and Drop (✅ Partially Implemented)
+- **Library**: dnd-kit ✅ Installed
+- **Basic functionality**: ✅ Implemented
+  - `DndContext` wrapper ✅
+  - `useDraggable` for tiles ✅
+  - `useDroppable` for cells ✅
+  - Drag overlay for visual feedback ✅
+  - Basic tile placement from TileExplorer to Board ✅
+- **Advanced features**: ⚠️ Not yet implemented
   - Custom collision detection for multi-cell tiles
-  - Drag overlay for visual feedback
+  - Dragging tiles between board cells (repositioning)
+  - Tile swapping via drag and drop
 
 ### 2. Swap Tile Implementation
 - **Backend resolver**: Currently throws "Not implemented" error
@@ -264,10 +298,10 @@ The following features are **planned but not implemented**:
 - See [BACKEND_IMPLEMENTATION.md](./BACKEND_IMPLEMENTATION.md#2-swaptiles-not-implemented) for details
 
 ### 3. WebSocket Subscriptions
-- **PubSub infrastructure**: ✅ Ready
-- **WebSocket server**: Need to add `ws` library to Hono
+- **PubSub infrastructure**: ✅ Ready in Nest.js
+- **WebSocket server**: Need to configure WebSocket transport in Nest.js
 - **Client subscription**: Commented out, ready to enable
-- See [BACKEND_IMPLEMENTATION.md](./BACKEND_IMPLEMENTATION.md#1-no-websocket-subscriptions-yet) for details
+- See [BACKEND_IMPLEMENTATION.md](./BACKEND_IMPLEMENTATION.md#websocket-subscriptions) for details
 
 ### 4. Advanced Features
 - Multi-tile swap detection (e.g., 1×2 ↔ 1×1 + 1×1)
@@ -292,35 +326,36 @@ tests/
 
 ## 🐛 Known Limitations
 
-1. **No drag-and-drop yet** - UI is click-based for now
+1. **Basic drag-and-drop only** - Advanced features (repositioning, swapping) not implemented
 2. **Swap tiles not implemented** - Backend resolver throws error
 3. **WebSocket subscriptions pending** - PubSub ready, need WebSocket server
 4. **No persistence** - Board state is in-memory only (lost on restart)
 5. **Cell size is hardcoded** - 100px × 100px cells
-6. **Frontend not fully integrated** - UI components ready, needs testing with live backend
+6. **No hot-reload for API** - Must manually restart API service for code changes (Nest.js watch mode enabled)
+7. **CSRF protection disabled** - Development only, must enable for production
 
 ## 📚 Next Steps
 
 ### Immediate Priority
 
 1. **Frontend Integration Testing** ⚡
-   - Start dev server: `pnpm dev`
-   - Navigate to `/board/board-1` in browser
-   - Test board loading and rendering
-   - Test placing tiles via UI
+   - ✅ Start dev server: `pnpm dev`
+   - ✅ Navigate to `http://localhost:4283/board/board-1` in browser
+   - Test board loading and rendering with live API
+   - Test placing tiles via drag-and-drop
    - Verify optimistic updates work correctly
    - Test conflict detection and rollback
 
-2. **Drag-and-Drop Integration**
-   - Install and configure dnd-kit
-   - Wrap components with DndContext
-   - Implement custom collision detection for multi-cell tiles
-   - Add drag preview/overlay
-   - Connect to `placeTile` mutation
+2. **Advanced Drag-and-Drop Features**
+   - ✅ Basic tile placement from TileExplorer ✅
+   - Implement repositioning tiles on the board
+   - Implement tile swapping via drag-and-drop
+   - Add custom collision detection for multi-cell tiles
+   - Add hotkey detection for swap mode switching
 
 3. **WebSocket Subscriptions**
-   - Install `ws` and `@types/ws`
-   - Add WebSocket server to Hono
+   - Configure WebSocket transport in Nest.js
+   - Enable GraphQL subscriptions over WebSocket
    - Enable client-side subscription code
    - Test real-time collaboration with multiple browser tabs
 
@@ -328,7 +363,7 @@ tests/
    - Implement swap without size maintain
    - Implement swap with size maintain (area matching)
    - Add hotkey detection for mode switching
-   - See [BACKEND_IMPLEMENTATION.md](./BACKEND_IMPLEMENTATION.md#3-complete-swaptiles-implementation)
+   - See [BACKEND_IMPLEMENTATION.md](./BACKEND_IMPLEMENTATION.md#swap-tiles-implementation)
 
 ### Future Enhancements
 

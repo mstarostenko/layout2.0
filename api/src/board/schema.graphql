@@ -1,0 +1,174 @@
+# GraphQL Schema for Board System
+# This schema defines the API contract between frontend and backend
+
+# ====================
+# Core Types
+# ====================
+
+"""
+Position on the board grid (0-indexed)
+"""
+type Position {
+	x: Int!
+	y: Int!
+}
+
+"""
+Dimensions of a tile (width and height can be 1, 2, or 3)
+"""
+type Dimensions {
+	width: Int!
+	height: Int!
+}
+
+"""
+A single cell in the board grid
+"""
+type Cell {
+	x: Int!
+	y: Int!
+	tileId: String # null means empty cell
+}
+
+"""
+A tile that can be placed on the board or exist in TileExplorer
+"""
+type Tile {
+	id: ID!
+	boardId: ID # null if in TileExplorer
+	position: Position # null if in TileExplorer
+	size: Dimensions!
+}
+
+"""
+The board state with version for optimistic concurrency control
+"""
+type Board {
+	id: ID!
+	version: Int!
+	width: Int! # Always 4
+	height: Int! # Dynamic, minimum 3
+	cells: [Cell!]!
+	updatedAt: String! # ISO timestamp
+	updatedBy: String! # User ID
+}
+
+"""
+Information about a version conflict
+"""
+type ConflictInfo {
+	expectedVersion: Int!
+	actualVersion: Int!
+	conflictingOperation: String!
+	updatedBy: String!
+}
+
+"""
+Result of a board operation mutation
+"""
+type BoardOperationResult {
+	success: Boolean!
+	board: Board!
+	conflict: ConflictInfo
+	appliedVersion: Int!
+}
+
+# ====================
+# Input Types
+# ====================
+
+input PositionInput {
+	x: Int!
+	y: Int!
+}
+
+input DimensionsInput {
+	width: Int!
+	height: Int!
+}
+
+"""
+Input for placing a tile from TileExplorer onto the board
+"""
+input PlaceTileInput {
+	boardId: ID!
+	tileId: ID!
+	position: PositionInput!
+	expectedVersion: Int!
+	clientRequestId: ID!
+}
+
+"""
+Input for resizing a tile on the board
+"""
+input ResizeTileInput {
+	boardId: ID!
+	tileId: ID!
+	newSize: DimensionsInput!
+	expectedVersion: Int!
+	clientRequestId: ID!
+}
+
+"""
+Input for swapping tiles on the board
+"""
+input SwapTilesInput {
+	boardId: ID!
+	sourceTileId: ID!
+	targetTileId: ID!
+	maintainSizes: Boolean!
+	expectedVersion: Int!
+	clientRequestId: ID!
+}
+
+# ====================
+# Queries
+# ====================
+
+type Query {
+	"""
+	Get a board by ID
+	"""
+	board(id: ID!): Board
+
+	"""
+	Get all tiles available in TileExplorer for a specific board
+	"""
+	availableTiles(boardId: ID!): [Tile!]!
+}
+
+# ====================
+# Mutations
+# ====================
+
+type Mutation {
+	"""
+	Place a tile from TileExplorer onto the board
+	Uses optimistic concurrency control via expectedVersion
+	"""
+	placeTile(input: PlaceTileInput!): BoardOperationResult!
+
+	"""
+	Resize a tile that's already on the board
+	Validates that new size fits in available space
+	"""
+	resizeTile(input: ResizeTileInput!): BoardOperationResult!
+
+	"""
+	Swap two tiles on the board
+	Can maintain or change sizes based on maintainSizes flag
+	"""
+	swapTiles(input: SwapTilesInput!): BoardOperationResult!
+}
+
+# ====================
+# Subscriptions
+# ====================
+
+type Subscription {
+	"""
+	Subscribe to board updates for real-time collaboration
+	Emits updated board state whenever another user makes changes
+	"""
+	boardUpdated(boardId: ID!): Board!
+}

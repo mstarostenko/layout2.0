@@ -15,12 +15,8 @@ import { onError } from "@apollo/client/link/error"
  * Get GraphQL endpoint URL from environment
  */
 function getGraphQLEndpoint() {
-	if (typeof window === "undefined") {
-		// Server-side - use direct URL
-		return "http://localhost:4280/graphql"
-	}
-	// Client-side - use relative URL (proxied by same server)
-	return "/graphql"
+	// Both server-side and client-side now use the standalone Nest.js API
+	return "http://localhost:4000/graphql"
 }
 
 /**
@@ -28,10 +24,8 @@ function getGraphQLEndpoint() {
  * Note: WebSocket subscriptions are not yet implemented on the server
  */
 function getWebSocketEndpoint() {
-	if (typeof window === "undefined") {
-		return "ws://localhost:4280/graphql"
-	}
-	return `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}/graphql`
+	// Standalone Nest.js API endpoint
+	return "ws://localhost:4000/graphql"
 }
 
 /**
