@@ -3,33 +3,33 @@
  * Configured for React Router v7 with SSR support
  */
 
-import { ApolloClient, ApolloLink, from, HttpLink, InMemoryCache, split } from "@apollo/client"
+import { ApolloClient, ApolloLink, from, HttpLink, InMemoryCache } from "@apollo/client"
 import { onError } from "@apollo/client/link/error"
-import { GraphQLWsLink } from "@apollo/client/link/subscriptions"
-import { getMainDefinition } from "@apollo/client/utilities"
-import { createClient } from "graphql-ws"
+
+// Temporarily disabled for WebSocket subscriptions:
+// import { GraphQLWsLink } from "@apollo/client/link/subscriptions"
+// import { getMainDefinition } from "@apollo/client/utilities"
+// import { createClient } from "graphql-ws"
 
 /**
  * Get GraphQL endpoint URL from environment
- * For now, using placeholder - replace with actual backend URL
  */
 function getGraphQLEndpoint() {
-	// In production, this should come from env vars
-	// For now, using a placeholder that will be replaced during backend implementation
 	if (typeof window === "undefined") {
-		// Server-side
-		return "http://localhost:4000/graphql"
+		// Server-side - use direct URL
+		return "http://localhost:4280/graphql"
 	}
-	// Client-side
+	// Client-side - use relative URL (proxied by same server)
 	return "/graphql"
 }
 
 /**
  * Get WebSocket endpoint URL for subscriptions
+ * Note: WebSocket subscriptions are not yet implemented on the server
  */
 function getWebSocketEndpoint() {
 	if (typeof window === "undefined") {
-		return "ws://localhost:4000/graphql"
+		return "ws://localhost:4280/graphql"
 	}
 	return `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}/graphql`
 }
@@ -44,38 +44,43 @@ const httpLink = new HttpLink({
 
 /**
  * Create WebSocket link for subscriptions (client-side only)
+ * Temporarily disabled until WebSocket server is implemented
  */
-let wsLink: GraphQLWsLink | null = null
+// let wsLink: GraphQLWsLink | null = null
 
-if (typeof window !== "undefined") {
-	const wsClient = createClient({
-		url: getWebSocketEndpoint(),
-		connectionParams: {
-			// Add authentication tokens here if needed
-		},
-		// Reconnect on connection loss
-		shouldRetry: () => true,
-	})
+// TODO: Re-enable WebSocket support once server implements it
+// if (typeof window !== "undefined") {
+// 	const wsClient = createClient({
+// 		url: getWebSocketEndpoint(),
+// 		connectionParams: {
+// 			// Add authentication tokens here if needed
+// 		},
+// 		// Reconnect on connection loss
+// 		shouldRetry: () => true,
+// 	})
 
-	wsLink = new GraphQLWsLink(wsClient)
-}
+// 	wsLink = new GraphQLWsLink(wsClient)
+// }
 
 /**
  * Split link to route operations based on type:
- * - Subscriptions go through WebSocket
+ * - Subscriptions go through WebSocket (when implemented)
  * - Queries and mutations go through HTTP
+ *
+ * Currently WebSocket is disabled, so all operations use HTTP
  */
-const splitLink =
-	typeof window !== "undefined" && wsLink
-		? split(
-				({ query }) => {
-					const definition = getMainDefinition(query)
-					return definition.kind === "OperationDefinition" && definition.operation === "subscription"
-				},
-				wsLink,
-				httpLink
-			)
-		: httpLink
+const splitLink = httpLink
+// const splitLink =
+// 	typeof window !== "undefined" && wsLink
+// 		? split(
+// 				({ query }) => {
+// 					const definition = getMainDefinition(query)
+// 					return definition.kind === "OperationDefinition" && definition.operation === "subscription"
+// 				},
+// 				wsLink,
+// 				httpLink
+// 			)
+// 		: httpLink
 
 /**
  * Request ID middleware for operation tracking
