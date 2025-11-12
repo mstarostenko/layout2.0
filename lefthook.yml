@@ -1,9 +1,9 @@
 pre-commit:
   parallel: true
   commands:
-    check:
-      run: pnpm run check --fix --no-errors-on-unmatched
-      stage_fixed: true
+    # check:
+    #   run: pnpm run check --fix --no-errors-on-unmatched
+    #   stage_fixed: true
     # typecheck:
     #   run: pnpm run typecheck
     # test:

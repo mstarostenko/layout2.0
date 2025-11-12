@@ -1,0 +1,101 @@
+/**
+ * Main Board component
+ * Displays the grid of cells and tiles
+ */
+
+import { useMemo } from "react"
+import type { Board as BoardType, Cell, Tile } from "~/types/board"
+import { BoardCell } from "./BoardCell"
+import { BoardTile } from "./BoardTile"
+
+interface BoardProps {
+	board: BoardType
+	tiles: Tile[]
+	onTileDrop?: (tileId: string, x: number, y: number) => void
+	onTileResize?: (tileId: string, newSize: { width: number; height: number }) => void
+	hasPendingOperations?: boolean
+}
+
+export function Board({ board, tiles, onTileResize, hasPendingOperations }: BoardProps) {
+	// Get tiles that are placed on this board
+	const placedTiles = useMemo(() => {
+		return tiles.filter((tile) => tile.boardId === board.id && tile.position !== null)
+	}, [tiles, board.id])
+
+	// Organize cells into rows for rendering
+	const rows = useMemo(() => {
+		const rowsArray: Cell[][] = []
+		for (let y = 0; y < board.height; y++) {
+			const row = board.cells.filter((cell) => cell.y === y).sort((a, b) => a.x - b.x)
+			rowsArray.push(row)
+		}
+		return rowsArray
+	}, [board.cells, board.height])
+
+	return (
+		<div className="flex flex-col gap-4">
+			{/* Header */}
+			<div className="flex items-center justify-between">
+				<div>
+					<h2 className="font-bold text-2xl">Board</h2>
+					<p className="text-gray-600 text-sm">
+						{board.width} × {board.height} grid • Version {board.version}
+					</p>
+				</div>
+				{hasPendingOperations && (
+					<div className="flex items-center gap-2 text-blue-600 text-sm">
+						<div className="h-2 w-2 animate-pulse rounded-full bg-blue-600" />
+						Syncing...
+					</div>
+				)}
+			</div>
+
+			{/* Board Grid */}
+			<div className="relative inline-block border-2 border-gray-400">
+				{/* Grid cells */}
+				<div className="relative">
+					{rows.map((row, rowIndex) => (
+						<div key={`row-${rowIndex}`} className="flex">
+							{row.map((cell) => (
+								<BoardCell
+									key={`cell-${cell.x}-${cell.y}`}
+									cell={cell}
+									onDrop={(_x, _y) => {
+										// This would be triggered by dnd-kit
+										// For now, just a placeholder
+									}}
+								/>
+							))}
+						</div>
+					))}
+				</div>
+
+				{/* Tiles overlay */}
+				<div className="pointer-events-none absolute inset-0">
+					<div className="pointer-events-auto relative h-full w-full">
+						{placedTiles.map((tile) => (
+							<BoardTile
+								key={tile.id}
+								tile={tile}
+								onResize={(newSize) => {
+									onTileResize?.(tile.id, newSize)
+								}}
+							/>
+						))}
+					</div>
+				</div>
+			</div>
+
+			{/* Instructions */}
+			<div className="rounded bg-gray-50 p-4 text-gray-600 text-sm">
+				<p className="mb-2 font-semibold">How to use:</p>
+				<ul className="list-inside list-disc space-y-1">
+					<li>Drag tiles from the TileExplorer sidebar to empty cells on the board</li>
+					<li>Click W+ or H+ buttons on tiles to change their size</li>
+					<li>Drag tiles within the board to swap positions</li>
+					<li>Hold a hotkey (to be implemented) while dragging to maintain tile sizes when swapping</li>
+				</ul>
+			</div>
+		</div>
+	)
+}

@@ -1,0 +1,113 @@
+/**
+ * Board page route
+ * Displays the board and tile explorer for collaborative tile management
+ */
+
+import { useState } from "react"
+import { Board } from "~/components/board/Board"
+import { TileExplorer } from "~/components/board/TileExplorer"
+import { useBoard } from "~/hooks/useBoard"
+import type { Route } from "./+types/board.$boardId"
+
+export function meta({ params }: Route.MetaArgs) {
+	return [
+		{ title: `Board ${params.boardId} | Layout` },
+		{ name: "description", content: "Collaborative tile board editor" },
+	]
+}
+
+export default function BoardPage({ params }: Route.ComponentProps) {
+	const { boardId } = params
+	const [showConflictToast, setShowConflictToast] = useState(false)
+
+	const { board, tiles, loading, hasPendingOperations, conflictMessage, placeTile, resizeTile } = useBoard({
+		boardId,
+		onConflict: (_board, _message) => {
+			setShowConflictToast(true)
+			// Auto-hide after 5 seconds
+			setTimeout(() => setShowConflictToast(false), 5000)
+		},
+	})
+
+	if (loading) {
+		return (
+			<div className="flex h-screen items-center justify-center">
+				<div className="text-center">
+					<div className="mb-2 font-bold text-2xl">Loading Board...</div>
+					<div className="text-gray-600">Please wait</div>
+				</div>
+			</div>
+		)
+	}
+
+	if (!board) {
+		return (
+			<div className="flex h-screen items-center justify-center">
+				<div className="text-center">
+					<div className="mb-2 font-bold text-2xl text-red-600">Board Not Found</div>
+					<div className="text-gray-600">Board with ID "{boardId}" does not exist</div>
+				</div>
+			</div>
+		)
+	}
+
+	return (
+		<div className="flex h-screen overflow-hidden">
+			{/* Conflict notification toast */}
+			{showConflictToast && conflictMessage && (
+				<div className="fixed top-4 right-4 z-50 max-w-md animate-slide-in rounded-lg bg-red-500 px-6 py-4 text-white shadow-lg">
+					<div className="flex items-start gap-3">
+						<svg className="h-6 w-6 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+							<title>Warning</title>
+							<path
+								strokeLinecap="round"
+								strokeLinejoin="round"
+								strokeWidth={2}
+								d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
+							/>
+						</svg>
+						<div>
+							<div className="mb-1 font-semibold">Conflict Detected</div>
+							<div className="text-sm">{conflictMessage}</div>
+						</div>
+						<button
+							type="button"
+							onClick={() => setShowConflictToast(false)}
+							className="ml-auto text-white hover:text-gray-200"
+						>
+							<svg className="h-5 w-5" fill="currentColor" viewBox="0 0 20 20">
+								<title>Close</title>
+								<path
+									fillRule="evenodd"
+									d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z"
+									clipRule="evenodd"
+								/>
+							</svg>
+						</button>
+					</div>
+				</div>
+			)}
+
+			{/* Left sidebar: TileExplorer */}
+			<TileExplorer tiles={tiles} loading={loading} />
+
+			{/* Main content: Board */}
+			<div className="flex-1 overflow-auto bg-white p-8">
+				<Board
+					board={board}
+					tiles={tiles}
+					onTileDrop={(tileId, x, y) => {
+						placeTile(tileId, { x, y })
+					}}
+					onTileResize={(tileId, newSize) => {
+						resizeTile(tileId, {
+							width: newSize.width as 1 | 2 | 3,
+							height: newSize.height as 1 | 2 | 3,
+						})
+					}}
+					hasPendingOperations={hasPendingOperations}
+				/>
+			</div>
+		</div>
+	)
+}
