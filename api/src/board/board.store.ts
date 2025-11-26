@@ -4,10 +4,15 @@
  */
 
 import { Injectable } from '@nestjs/common';
-import { Board, Cell, Tile } from './board.types';
+import { Board, Cell, Tile, TileDiff, DiffMutationResponse } from './board.types';
+
+interface BoardWithHistory {
+  board: Board;
+  history: TileDiff[];
+}
 
 interface DataStore {
-  boards: Map<string, Board>;
+  boards: Map<string, BoardWithHistory>;
   tiles: Map<string, Tile>;
 }
 
@@ -29,9 +34,9 @@ export class BoardStore {
       return;
     }
 
-    // Create a demo board
+    // Create a demo board with empty history
     const board1 = this.createEmptyBoard('board-1', 4, 5);
-    this.store.boards.set('board-1', board1);
+    this.store.boards.set('board-1', { board: board1, history: [] });
 
     // Create demo tiles
     const demoTiles: Tile[] = [
@@ -77,7 +82,8 @@ export class BoardStore {
    * Get board by ID
    */
   getBoard(id: string): Board | undefined {
-    return this.store.boards.get(id);
+    const boardWithHistory = this.store.boards.get(id);
+    return boardWithHistory?.board;
   }
 
   /**
@@ -105,10 +111,13 @@ export class BoardStore {
 
   /**
    * Update board (used by mutations)
+   * Preserves history when updating
    */
   updateBoard(board: Board): Board {
     board.updatedAt = new Date().toISOString();
-    this.store.boards.set(board.id, board);
+    const current = this.store.boards.get(board.id);
+    const history = current?.history || [];
+    this.store.boards.set(board.id, { board, history });
     return board;
   }
 
@@ -224,5 +233,106 @@ export class BoardStore {
       height: requiredHeight,
       cells: [...board.cells, ...additionalCells],
     };
+  }
+
+  /**
+   * Apply a diff to the board with version checking and history tracking
+   * This is the core method for the diff-based architecture
+   */
+  applyDiff(
+    boardId: string,
+    expectedVersion: number,
+    diff: TileDiff,
+  ): DiffMutationResponse {
+    const current = this.store.boards.get(boardId);
+    if (!current) {
+      throw new Error(`Board ${boardId} not found`);
+    }
+
+    // Version conflict check (optimistic concurrency control)
+    if (current.board.version !== expectedVersion) {
+      return {
+        ok: false,
+        latestState: current.board,
+        latestHistory: current.history,
+        latestVersion: current.board.version,
+      };
+    }
+
+    // Apply the diff to the board
+    const newBoard = this.applyDiffToBoard(current.board, diff);
+    let newHistory = [...current.history, diff];
+
+    // Enforce 50-operation limit
+    if (newHistory.length > 50) {
+      newHistory = newHistory.slice(newHistory.length - 50);
+    }
+
+    // Save updated board with new history
+    this.store.boards.set(boardId, { board: newBoard, history: newHistory });
+
+    return {
+      ok: true,
+      latestVersion: newBoard.version,
+    };
+  }
+
+  /**
+   * Apply a diff to board state (mirrors client-side logic)
+   * Handles insert, delete, and update operations
+   */
+  private applyDiffToBoard(board: Board, diff: TileDiff): Board {
+    const newBoard = { ...board, version: board.version + 1, updatedAt: new Date().toISOString() };
+
+    // Handle delete operation (after = null)
+    if (diff.after === null) {
+      return this.clearCellsForTile(newBoard, diff.tileId);
+    }
+
+    // Handle insert operation (before = null)
+    if (diff.before === null) {
+      const tile: Tile = {
+        id: diff.tileId,
+        ...(diff.after as any),
+      };
+
+      // Expand board if needed
+      if (tile.position) {
+        const requiredHeight = tile.position.y + tile.size.height;
+        if (requiredHeight > newBoard.height) {
+          const expanded = this.expandBoardIfNeeded(newBoard, requiredHeight);
+          return this.updateCellsAfterPlacement(expanded, tile);
+        }
+      }
+
+      return this.updateCellsAfterPlacement(newBoard, tile);
+    }
+
+    // Handle update operation (resize or move)
+    // First clear old position
+    let updated = this.clearCellsForTile(newBoard, diff.tileId);
+
+    // Get the tile and merge with after state
+    const currentTile = this.getTile(diff.tileId);
+    if (!currentTile) {
+      console.warn(`Tile ${diff.tileId} not found`);
+      return board;
+    }
+
+    const updatedTile: Tile = {
+      ...currentTile,
+      ...(diff.after as any),
+    };
+
+    // Expand board if needed
+    if (updatedTile.position) {
+      const requiredHeight = updatedTile.position.y + updatedTile.size.height;
+      if (requiredHeight > updated.height) {
+        updated = this.expandBoardIfNeeded(updated, requiredHeight);
+      }
+    }
+
+    // Place at new position
+    return this.updateCellsAfterPlacement(updated, updatedTile);
   }
 }

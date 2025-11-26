@@ -1,0 +1,165 @@
+/**
+ * History management hook for undo/redo functionality
+ * Manages a stack-based history with a 50-operation limit
+ */
+
+import { useCallback, useState, useEffect } from "react"
+import type { Board, Tile } from "~/types/board"
+import type { TileDiff, HistoryState } from "~/types/diff"
+import { applyDiff, invertDiff } from "~/utils/diff"
+
+/**
+ * Maximum number of operations to keep in history
+ * Prevents memory issues during long editing sessions
+ */
+const MAX_HISTORY_SIZE = 50
+
+interface UseHistoryOptions {
+	initialBoard: Board
+	tiles: Tile[]
+}
+
+/**
+ * Hook for managing board history with undo/redo support
+ *
+ * Maintains three pieces of state:
+ * - past: Stack of applied diffs (max 50)
+ * - future: Stack of undone diffs (for redo)
+ * - present: Current computed board state
+ *
+ * @param options.initialBoard - Initial board state
+ * @param options.tiles - All available tiles (needed to apply diffs)
+ * @returns History manager with undo/redo methods
+ */
+export function useHistory({ initialBoard, tiles }: UseHistoryOptions) {
+	const [history, setHistory] = useState<HistoryState>({
+		past: [],
+		future: [],
+		present: initialBoard,
+	})
+
+	// Update present state when initialBoard changes (e.g., after server sync)
+	useEffect(() => {
+		setHistory((prev) => ({
+			...prev,
+			present: initialBoard,
+		}))
+	}, [initialBoard])
+
+	/**
+	 * Add a diff to history and apply it to the present state
+	 * Clears the future stack (standard undo behavior)
+	 * Enforces MAX_HISTORY_SIZE limit by removing oldest diff
+	 */
+	const addDiff = useCallback(
+		(diff: TileDiff) => {
+			setHistory((prev) => {
+				const newBoard = applyDiff(prev.present, diff, tiles)
+				let newPast = [...prev.past, diff]
+
+				// Enforce history size limit
+				if (newPast.length > MAX_HISTORY_SIZE) {
+					newPast = newPast.slice(newPast.length - MAX_HISTORY_SIZE)
+				}
+
+				return {
+					past: newPast,
+					future: [], // Clear redo stack on new operation
+					present: newBoard,
+				}
+			})
+		},
+		[tiles]
+	)
+
+	/**
+	 * Undo the last operation
+	 * Pops from past stack, pushes to future stack, applies inverted diff
+	 */
+	const undo = useCallback(() => {
+		setHistory((prev) => {
+			if (prev.past.length === 0) {
+				console.warn("Cannot undo: no operations in history")
+				return prev
+			}
+
+			const lastDiff = prev.past[prev.past.length - 1]
+			const invertedDiff = invertDiff(lastDiff)
+			const newBoard = applyDiff(prev.present, invertedDiff, tiles)
+
+			return {
+				past: prev.past.slice(0, -1),
+				future: [lastDiff, ...prev.future],
+				present: newBoard,
+			}
+		})
+	}, [tiles])
+
+	/**
+	 * Redo the last undone operation
+	 * Pops from future stack, pushes to past stack, applies diff
+	 */
+	const redo = useCallback(() => {
+		setHistory((prev) => {
+			if (prev.future.length === 0) {
+				console.warn("Cannot redo: no operations to redo")
+				return prev
+			}
+
+			const nextDiff = prev.future[0]
+			const newBoard = applyDiff(prev.present, nextDiff, tiles)
+			let newPast = [...prev.past, nextDiff]
+
+			// Enforce history size limit
+			if (newPast.length > MAX_HISTORY_SIZE) {
+				newPast = newPast.slice(newPast.length - MAX_HISTORY_SIZE)
+			}
+
+			return {
+				past: newPast,
+				future: prev.future.slice(1),
+				present: newBoard,
+			}
+		})
+	}, [tiles])
+
+	/**
+	 * Reset history to a new state (used on server conflict)
+	 * Replaces entire history with server's history
+	 *
+	 * @param newBoard - New board state from server
+	 * @param newHistory - New history stack from server
+	 */
+	const resetHistory = useCallback((newBoard: Board, newHistory: TileDiff[]) => {
+		setHistory({
+			past: newHistory,
+			future: [],
+			present: newBoard,
+		})
+	}, [])
+
+	/**
+	 * Update the present board state without modifying history
+	 * Used for syncing version numbers after successful operations
+	 *
+	 * @param newBoard - Updated board state
+	 */
+	const syncBoard = useCallback((newBoard: Board) => {
+		setHistory((prev) => ({
+			...prev,
+			present: newBoard,
+		}))
+	}, [])
+
+	return {
+		history,
+		board: history.present,
+		canUndo: history.past.length > 0,
+		canRedo: history.future.length > 0,
+		addDiff,
+		undo,
+		redo,
+		resetHistory,
+		syncBoard,
+	}
+}

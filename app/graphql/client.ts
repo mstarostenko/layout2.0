@@ -6,26 +6,12 @@
 import { ApolloClient, ApolloLink, from, HttpLink, InMemoryCache } from "@apollo/client"
 import { onError } from "@apollo/client/link/error"
 
-// Temporarily disabled for WebSocket subscriptions:
-// import { GraphQLWsLink } from "@apollo/client/link/subscriptions"
-// import { getMainDefinition } from "@apollo/client/utilities"
-// import { createClient } from "graphql-ws"
-
 /**
  * Get GraphQL endpoint URL from environment
  */
 function getGraphQLEndpoint() {
-	// Both server-side and client-side now use the standalone Nest.js API
+	// Both server-side and client-side use the standalone NestJS API
 	return "http://localhost:4000/graphql"
-}
-
-/**
- * Get WebSocket endpoint URL for subscriptions
- * Note: WebSocket subscriptions are not yet implemented on the server
- */
-function getWebSocketEndpoint() {
-	// Standalone Nest.js API endpoint
-	return "ws://localhost:4000/graphql"
 }
 
 /**
@@ -35,46 +21,6 @@ const httpLink = new HttpLink({
 	uri: getGraphQLEndpoint(),
 	credentials: "include", // Include cookies for authentication
 })
-
-/**
- * Create WebSocket link for subscriptions (client-side only)
- * Temporarily disabled until WebSocket server is implemented
- */
-// let wsLink: GraphQLWsLink | null = null
-
-// TODO: Re-enable WebSocket support once server implements it
-// if (typeof window !== "undefined") {
-// 	const wsClient = createClient({
-// 		url: getWebSocketEndpoint(),
-// 		connectionParams: {
-// 			// Add authentication tokens here if needed
-// 		},
-// 		// Reconnect on connection loss
-// 		shouldRetry: () => true,
-// 	})
-
-// 	wsLink = new GraphQLWsLink(wsClient)
-// }
-
-/**
- * Split link to route operations based on type:
- * - Subscriptions go through WebSocket (when implemented)
- * - Queries and mutations go through HTTP
- *
- * Currently WebSocket is disabled, so all operations use HTTP
- */
-const splitLink = httpLink
-// const splitLink =
-// 	typeof window !== "undefined" && wsLink
-// 		? split(
-// 				({ query }) => {
-// 					const definition = getMainDefinition(query)
-// 					return definition.kind === "OperationDefinition" && definition.operation === "subscription"
-// 				},
-// 				wsLink,
-// 				httpLink
-// 			)
-// 		: httpLink
 
 /**
  * Request ID middleware for operation tracking
@@ -149,7 +95,7 @@ const cache = new InMemoryCache({
  */
 export function createApolloClient() {
 	return new ApolloClient({
-		link: from([errorLink, requestIdLink, splitLink]),
+		link: from([errorLink, requestIdLink, httpLink]),
 		cache,
 		// Enable SSR mode on server
 		ssrMode: typeof window === "undefined",

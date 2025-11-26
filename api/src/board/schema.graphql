@@ -73,6 +73,37 @@ type BoardOperationResult {
 	appliedVersion: Int!
 }
 
+"""
+Partial tile data for diff operations
+Contains only the fields that changed
+"""
+type TileDiffData {
+	boardId: ID
+	position: Position
+	size: Dimensions
+}
+
+"""
+Represents a single diff operation on a tile
+"""
+type TileDiff {
+	tileId: String!
+	before: TileDiffData # null for insert operations
+	after: TileDiffData # null for delete operations
+	timestamp: Float!
+	operationType: String!
+}
+
+"""
+Response from applying a diff mutation
+"""
+type DiffMutationResponse {
+	ok: Boolean!
+	latestVersion: Int
+	latestState: Board
+	latestHistory: [TileDiff!]
+}
+
 # ====================
 # Input Types
 # ====================
@@ -121,6 +152,36 @@ input SwapTilesInput {
 	clientRequestId: ID!
 }
 
+"""
+Input for partial tile data in diff operations
+"""
+input TileDiffDataInput {
+	boardId: ID
+	position: PositionInput
+	size: DimensionsInput
+}
+
+"""
+Input for a tile diff operation
+"""
+input TileDiffInput {
+	tileId: String!
+	before: TileDiffDataInput
+	after: TileDiffDataInput
+	timestamp: Float!
+	operationType: String!
+}
+
+"""
+Input for applying a diff to the board
+"""
+input ApplyDiffInput {
+	boardId: ID!
+	version: Int!
+	diff: TileDiffInput!
+	clientRequestId: ID!
+}
+
 # ====================
 # Queries
 # ====================
@@ -159,16 +220,11 @@ type Mutation {
 	Can maintain or change sizes based on maintainSizes flag
 	"""
 	swapTiles(input: SwapTilesInput!): BoardOperationResult!
-}
 
-# ====================
-# Subscriptions
-# ====================
-
-type Subscription {
 	"""
-	Subscribe to board updates for real-time collaboration
-	Emits updated board state whenever another user makes changes
+	Apply a diff to the board (new diff-based approach)
+	Uses optimistic concurrency control via version field
+	Returns conflict information if version mismatch occurs
 	"""
-	boardUpdated(boardId: ID!): Board!
+	applyDiff(input: ApplyDiffInput!): DiffMutationResponse!
 }

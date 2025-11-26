@@ -48,3 +48,20 @@ export interface BoardOperationResult {
   conflict?: ConflictInfo;
   appliedVersion: number;
 }
+
+export type OperationType = 'PLACE_TILE' | 'RESIZE_TILE' | 'REMOVE_TILE' | 'SWAP_TILES';
+
+export interface TileDiff {
+  tileId: string;
+  before: Partial<Tile> | null; // null for insert operations
+  after: Partial<Tile> | null;  // null for delete operations
+  timestamp: number;
+  operationType: OperationType;
+}
+
+export interface DiffMutationResponse {
+  ok: boolean;
+  latestVersion?: number;
+  latestState?: Board;
+  latestHistory?: TileDiff[];
+}

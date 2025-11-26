@@ -2,5 +2,5 @@
  * Hooks barrel export
  */
 
-export { useBoard } from "./useBoard"
-export { useOptimisticUpdates } from "./useOptimisticUpdates"
+export { useBoardDiff } from "./useBoardDiff"
+export { useHistory } from "./useHistory"

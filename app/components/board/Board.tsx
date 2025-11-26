@@ -14,9 +14,22 @@ interface BoardProps {
 	onTileDrop?: (tileId: string, x: number, y: number) => void
 	onTileResize?: (tileId: string, newSize: { width: number; height: number }) => void
 	hasPendingOperations?: boolean
+	onUndo?: () => void
+	onRedo?: () => void
+	canUndo?: boolean
+	canRedo?: boolean
 }
 
-export function Board({ board, tiles, onTileResize, hasPendingOperations }: BoardProps) {
+export function Board({
+	board,
+	tiles,
+	onTileResize,
+	hasPendingOperations,
+	onUndo,
+	onRedo,
+	canUndo,
+	canRedo,
+}: BoardProps) {
 	// Get tiles that are placed on this board
 	const placedTiles = useMemo(() => {
 		return tiles.filter((tile) => tile.boardId === board.id && tile.position !== null)
@@ -42,12 +55,36 @@ export function Board({ board, tiles, onTileResize, hasPendingOperations }: Boar
 						{board.width} × {board.height} grid • Version {board.version}
 					</p>
 				</div>
-				{hasPendingOperations && (
-					<div className="flex items-center gap-2 text-blue-600 text-sm">
-						<div className="h-2 w-2 animate-pulse rounded-full bg-blue-600" />
-						Syncing...
+				<div className="flex items-center gap-4">
+					{/* Undo/Redo Controls */}
+					<div className="flex gap-2">
+						<button
+							type="button"
+							onClick={onUndo}
+							disabled={!canUndo}
+							className="flex items-center gap-1 rounded border border-gray-300 bg-white px-3 py-1.5 text-sm transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-white"
+							title="Undo (Ctrl/Cmd+Z)"
+						>
+							↶ Undo
+						</button>
+						<button
+							type="button"
+							onClick={onRedo}
+							disabled={!canRedo}
+							className="flex items-center gap-1 rounded border border-gray-300 bg-white px-3 py-1.5 text-sm transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-white"
+							title="Redo (Ctrl/Cmd+Shift+Z)"
+						>
+							↷ Redo
+						</button>
 					</div>
-				)}
+					{/* Sync Indicator */}
+					{hasPendingOperations && (
+						<div className="flex items-center gap-2 text-blue-600 text-sm">
+							<div className="h-2 w-2 animate-pulse rounded-full bg-blue-600" />
+							Syncing...
+						</div>
+					)}
+				</div>
 			</div>
 
 			{/* Board Grid */}

@@ -9,7 +9,7 @@ import { useState } from "react"
 import { Board } from "~/components/board/Board"
 import { TileExplorer } from "~/components/board/TileExplorer"
 import { TileItem } from "~/components/board/TileItem"
-import { useBoard } from "~/hooks/useBoard"
+import { useBoardDiff } from "~/hooks/useBoardDiff"
 import type { Route } from "./+types/board.$boardId"
 
 export function meta({ params }: Route.MetaArgs) {
@@ -24,9 +24,21 @@ export default function BoardPage({ params }: Route.ComponentProps) {
 	const [showConflictToast, setShowConflictToast] = useState(false)
 	const [activeDragId, setActiveDragId] = useState<string | null>(null)
 
-	const { board, tiles, loading, hasPendingOperations, conflictMessage, placeTile, resizeTile } = useBoard({
+	const {
+		board,
+		tiles,
+		loading,
+		isPending,
+		conflictMessage,
+		placeTile,
+		resizeTile,
+		undo,
+		redo,
+		canUndo,
+		canRedo,
+	} = useBoardDiff({
 		boardId,
-		onConflict: (_board, _message) => {
+		onConflict: (_board, _history) => {
 			setShowConflictToast(true)
 			// Auto-hide after 5 seconds
 			setTimeout(() => setShowConflictToast(false), 5000)
@@ -140,7 +152,11 @@ export default function BoardPage({ params }: Route.ComponentProps) {
 								height: newSize.height as 1 | 2 | 3,
 							})
 						}}
-						hasPendingOperations={hasPendingOperations}
+						hasPendingOperations={isPending}
+						onUndo={undo}
+						onRedo={redo}
+						canUndo={canUndo}
+						canRedo={canRedo}
 					/>
 				</div>
 			</div>

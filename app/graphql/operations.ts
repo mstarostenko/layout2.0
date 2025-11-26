@@ -153,17 +153,24 @@ export const SWAP_TILES = gql`
 	${BOARD_OPERATION_RESULT_FRAGMENT}
 `
 
-// ====================
-// Subscriptions
-// ====================
-
 /**
- * Subscription to listen for board updates (real-time collaboration)
+ * Mutation to apply a diff to the board (new diff-based approach)
  */
-export const BOARD_UPDATED = gql`
-	subscription BoardUpdated($boardId: ID!) {
-		boardUpdated(boardId: $boardId) {
-			...BoardFields
+export const APPLY_DIFF = gql`
+	mutation ApplyDiff($input: ApplyDiffInput!) {
+		applyDiff(input: $input) {
+			ok
+			latestVersion
+			latestState {
+				...BoardFields
+			}
+			latestHistory {
+				tileId
+				before
+				after
+				timestamp
+				operationType
+			}
 		}
 	}
 	${BOARD_FRAGMENT}
@@ -234,8 +241,19 @@ export interface SwapTilesVariables {
 }
 
 /**
- * Variables for BoardUpdated subscription
+ * Variables for ApplyDiff mutation
  */
-export interface BoardUpdatedVariables {
-	boardId: string
+export interface ApplyDiffVariables {
+	input: {
+		boardId: string
+		version: number
+		diff: {
+			tileId: string
+			before: any // JSON type (Partial<Tile> | null)
+			after: any // JSON type (Partial<Tile> | null)
+			timestamp: number
+			operationType: string
+		}
+		clientRequestId: string
+	}
 }

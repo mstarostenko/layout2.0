@@ -43,6 +43,27 @@ export class SwapTilesInput {
     clientRequestId: string;
 }
 
+export class TileDiffDataInput {
+    boardId?: Nullable<string>;
+    position?: Nullable<PositionInput>;
+    size?: Nullable<DimensionsInput>;
+}
+
+export class TileDiffInput {
+    tileId: string;
+    before?: Nullable<TileDiffDataInput>;
+    after?: Nullable<TileDiffDataInput>;
+    timestamp: number;
+    operationType: string;
+}
+
+export class ApplyDiffInput {
+    boardId: string;
+    version: number;
+    diff: TileDiffInput;
+    clientRequestId: string;
+}
+
 export class Position {
     x: number;
     y: number;
@@ -90,6 +111,27 @@ export class BoardOperationResult {
     appliedVersion: number;
 }
 
+export class TileDiffData {
+    boardId?: Nullable<string>;
+    position?: Nullable<Position>;
+    size?: Nullable<Dimensions>;
+}
+
+export class TileDiff {
+    tileId: string;
+    before?: Nullable<TileDiffData>;
+    after?: Nullable<TileDiffData>;
+    timestamp: number;
+    operationType: string;
+}
+
+export class DiffMutationResponse {
+    ok: boolean;
+    latestVersion?: Nullable<number>;
+    latestState?: Nullable<Board>;
+    latestHistory?: Nullable<TileDiff[]>;
+}
+
 export abstract class IQuery {
     abstract board(id: string): Nullable<Board> | Promise<Nullable<Board>>;
 
@@ -102,10 +144,8 @@ export abstract class IMutation {
     abstract resizeTile(input: ResizeTileInput): BoardOperationResult | Promise<BoardOperationResult>;
 
     abstract swapTiles(input: SwapTilesInput): BoardOperationResult | Promise<BoardOperationResult>;
-}
 
-export abstract class ISubscription {
-    abstract boardUpdated(boardId: string): Board | Promise<Board>;
+    abstract applyDiff(input: ApplyDiffInput): DiffMutationResponse | Promise<DiffMutationResponse>;
 }
 
 type Nullable<T> = T | null;

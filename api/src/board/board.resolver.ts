@@ -1,10 +1,6 @@
-import { Resolver, Query, Mutation, Args, Subscription } from "@nestjs/graphql";
-import { PubSub } from "graphql-subscriptions";
+import { Resolver, Query, Mutation, Args } from "@nestjs/graphql";
 import { BoardStore } from "./board.store";
-import { BoardOperationResult } from "./board.types";
-
-const pubsub = new PubSub();
-const BOARD_UPDATED = "BOARD_UPDATED";
+import { BoardOperationResult, DiffMutationResponse, TileDiff } from "./board.types";
 
 @Resolver("Board")
 export class BoardResolver {
@@ -71,9 +67,6 @@ export class BoardResolver {
     board = this.boardStore.updateCellsAfterPlacement(board, updatedTile);
     board.updatedBy = userId;
     board = this.boardStore.updateBoard(board);
-
-    // Publish update
-    pubsub.publish(BOARD_UPDATED, { boardUpdated: board, boardId });
 
     return {
       success: true,
@@ -159,9 +152,6 @@ export class BoardResolver {
     board.updatedBy = userId;
     board = this.boardStore.updateBoard(board);
 
-    // Publish update
-    pubsub.publish(BOARD_UPDATED, { boardUpdated: board, boardId });
-
     return {
       success: true,
       board,
@@ -174,8 +164,12 @@ export class BoardResolver {
     throw new Error("swapTiles not implemented yet");
   }
 
-  @Subscription("boardUpdated")
-  boardUpdated(@Args("boardId") boardId: string) {
-    return pubsub.asyncIterator(BOARD_UPDATED);
+  @Mutation("applyDiff")
+  applyDiff(@Args("input") input: any): DiffMutationResponse {
+    const { boardId, version, diff, clientRequestId } = input;
+
+    console.log(`[${clientRequestId}] Applying diff: ${diff.operationType} on tile ${diff.tileId}`);
+
+    return this.boardStore.applyDiff(boardId, version, diff);
   }
 }
