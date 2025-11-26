@@ -182,6 +182,145 @@ export function useBoardDiff({ boardId, onConflict }: UseBoardDiffOptions) {
 		[historyManager.board, executeDiff]
 	)
 
+	/**
+	 * Undo the last operation
+	 * Updates local history first, then syncs with server
+	 */
+	const undo = useCallback(async () => {
+		if (historyManager.history.past.length === 0) {
+			console.warn("Cannot undo: no operations in history")
+			return
+		}
+
+		// Get the last diff from history
+		const lastDiff = historyManager.history.past[historyManager.history.past.length - 1]
+
+		// Create inverted diff (swap before/after)
+		const invertedDiff: TileDiff = {
+			...lastDiff,
+			before: lastDiff.after,
+			after: lastDiff.before,
+			timestamp: Date.now(),
+		}
+
+		const clientRequestId = generateRequestId()
+
+		// Update local history first (optimistic)
+		historyManager.undo()
+
+		try {
+			// Send inverted diff to server
+			const response = await applyDiffMutation({
+				variables: {
+					input: {
+						imprintId: boardId,
+						version: historyManager.board.version,
+						diff: {
+							tileId: invertedDiff.tileId,
+							before: invertedDiff.before,
+							after: invertedDiff.after,
+							timestamp: invertedDiff.timestamp,
+							operationType: invertedDiff.operationType,
+						},
+						clientRequestId,
+					},
+				},
+			})
+
+			const result = (response.data as any)?.applyDiff as
+				| { ok: true; latestVersion: number; latestImprint: Imprint }
+				| { ok: false; latestImprint: Imprint; latestHistory: TileDiff[]; latestVersion: number }
+				| undefined
+
+			if (result?.ok) {
+				// Success: Just sync board version (history already updated)
+				historyManager.syncBoard(result.latestImprint.board)
+			} else {
+				// Conflict: Reset to server's Imprint and history
+				const message = "Board was modified by another user. Undo operation reverted."
+				setConflictMessage(message)
+
+				if (result?.latestImprint) {
+					historyManager.resetHistory(result.latestImprint.board, result.latestHistory || [])
+					onConflict?.(result.latestImprint.board, result.latestHistory || [])
+				}
+
+				setTimeout(() => setConflictMessage(null), 5000)
+			}
+		} catch (error) {
+			console.error("Failed to undo:", error)
+			// On error, redo locally to restore state
+			historyManager.redo()
+			setConflictMessage("Failed to undo. Please try again.")
+			setTimeout(() => setConflictMessage(null), 5000)
+		}
+	}, [boardId, historyManager, applyDiffMutation, onConflict])
+
+	/**
+	 * Redo the last undone operation
+	 * Updates local history first, then syncs with server
+	 */
+	const redo = useCallback(async () => {
+		if (historyManager.history.future.length === 0) {
+			console.warn("Cannot redo: no operations to redo")
+			return
+		}
+
+		// Get the next diff from future stack
+		const nextDiff = historyManager.history.future[0]
+		const clientRequestId = generateRequestId()
+
+		// Update local history first (optimistic)
+		historyManager.redo()
+
+		try {
+			// Send the diff to server
+			const response = await applyDiffMutation({
+				variables: {
+					input: {
+						imprintId: boardId,
+						version: historyManager.board.version,
+						diff: {
+							tileId: nextDiff.tileId,
+							before: nextDiff.before,
+							after: nextDiff.after,
+							timestamp: nextDiff.timestamp,
+							operationType: nextDiff.operationType,
+						},
+						clientRequestId,
+					},
+				},
+			})
+
+			const result = (response.data as any)?.applyDiff as
+				| { ok: true; latestVersion: number; latestImprint: Imprint }
+				| { ok: false; latestImprint: Imprint; latestHistory: TileDiff[]; latestVersion: number }
+				| undefined
+
+			if (result?.ok) {
+				// Success: Just sync board version (history already updated)
+				historyManager.syncBoard(result.latestImprint.board)
+			} else {
+				// Conflict: Reset to server's Imprint and history
+				const message = "Board was modified by another user. Redo operation reverted."
+				setConflictMessage(message)
+
+				if (result?.latestImprint) {
+					historyManager.resetHistory(result.latestImprint.board, result.latestHistory || [])
+					onConflict?.(result.latestImprint.board, result.latestHistory || [])
+				}
+
+				setTimeout(() => setConflictMessage(null), 5000)
+			}
+		} catch (error) {
+			console.error("Failed to redo:", error)
+			// On error, undo locally to restore state
+			historyManager.undo()
+			setConflictMessage("Failed to redo. Please try again.")
+			setTimeout(() => setConflictMessage(null), 5000)
+		}
+	}, [boardId, historyManager, applyDiffMutation, onConflict])
+
 	return {
 		// State
 		board: optimisticBoard,
@@ -197,8 +336,8 @@ export function useBoardDiff({ boardId, onConflict }: UseBoardDiffOptions) {
 		resizeTile,
 
 		// Undo/Redo
-		undo: historyManager.undo,
-		redo: historyManager.redo,
+		undo,
+		redo,
 		canUndo: historyManager.canUndo,
 		canRedo: historyManager.canRedo,
 	}
