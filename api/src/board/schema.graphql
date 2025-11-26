@@ -27,7 +27,7 @@ A single cell in the board grid
 type Cell {
 	x: Int!
 	y: Int!
-	tileId: String # null means empty cell
+	tile: Tile # null means empty cell
 }
 
 """
@@ -95,12 +95,23 @@ type TileDiff {
 }
 
 """
+Imprint - Aggregate root containing board and available tile pool
+Server computes which tiles are in pool vs on board
+"""
+type Imprint {
+	id: ID!
+	board: Board!
+	pool: [Tile!]!
+}
+
+"""
 Response from applying a diff mutation
+Returns updated Imprint on both success and conflict
 """
 type DiffMutationResponse {
 	ok: Boolean!
 	latestVersion: Int
-	latestState: Board
+	latestImprint: Imprint
 	latestHistory: [TileDiff!]
 }
 
@@ -173,10 +184,10 @@ input TileDiffInput {
 }
 
 """
-Input for applying a diff to the board
+Input for applying a diff to the imprint
 """
 input ApplyDiffInput {
-	boardId: ID!
+	imprintId: ID!
 	version: Int!
 	diff: TileDiffInput!
 	clientRequestId: ID!
@@ -188,14 +199,9 @@ input ApplyDiffInput {
 
 type Query {
 	"""
-	Get a board by ID
+	Get imprint by ID
 	"""
-	board(id: ID!): Board
-
-	"""
-	Get all tiles available in TileExplorer for a specific board
-	"""
-	availableTiles(boardId: ID!): [Tile!]!
+	imprint(id: ID!): Imprint!
 }
 
 # ====================

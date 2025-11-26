@@ -31,7 +31,7 @@ export interface Dimensions {
 export interface Cell {
 	x: number
 	y: number
-	tileId: string | null // null means empty cell
+	tile: Tile | null // null means empty cell
 }
 
 /**
@@ -86,6 +86,16 @@ export interface ConflictInfo {
 	actualVersion: number // Actual version on server
 	conflictingOperation: string // Description of what caused conflict
 	updatedBy: string // User who made the conflicting change
+}
+
+/**
+ * Imprint - Aggregate root containing board and available tile pool
+ * Server computes which tiles are in pool vs on board
+ */
+export interface Imprint {
+	id: string
+	board: Board
+	pool: Tile[] // Tiles available in sidebar (not placed on board)
 }
 
 /**

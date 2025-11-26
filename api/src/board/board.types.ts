@@ -15,7 +15,7 @@ export interface Dimensions {
 export interface Cell {
   x: number;
   y: number;
-  tileId: string | null;
+  tile: Tile | null;
 }
 
 export interface Board {
@@ -59,9 +59,15 @@ export interface TileDiff {
   operationType: OperationType;
 }
 
+export interface Imprint {
+  id: string;
+  board: Board;
+  pool: Tile[];
+}
+
 export interface DiffMutationResponse {
   ok: boolean;
   latestVersion?: number;
-  latestState?: Board;
+  latestImprint?: Imprint;
   latestHistory?: TileDiff[];
 }

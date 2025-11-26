@@ -90,26 +90,21 @@ export const BOARD_OPERATION_RESULT_FRAGMENT = gql`
 // ====================
 
 /**
- * Query to fetch a board by ID
+ * Query to fetch imprint (board + pool) by ID
  */
-export const GET_BOARD = gql`
-	query GetBoard($id: ID!) {
-		board(id: $id) {
-			...BoardFields
+export const GET_IMPRINT = gql`
+	query GetImprint($id: ID!) {
+		imprint(id: $id) {
+			id
+			board {
+				...BoardFields
+			}
+			pool {
+				...TileFields
+			}
 		}
 	}
 	${BOARD_FRAGMENT}
-`
-
-/**
- * Query to fetch available tiles for a board (those in TileExplorer)
- */
-export const GET_AVAILABLE_TILES = gql`
-	query GetAvailableTiles($boardId: ID!) {
-		availableTiles(boardId: $boardId) {
-			...TileFields
-		}
-	}
 	${TILE_FRAGMENT}
 `
 
@@ -154,26 +149,53 @@ export const SWAP_TILES = gql`
 `
 
 /**
- * Mutation to apply a diff to the board (new diff-based approach)
+ * Mutation to apply a diff to the imprint (new diff-based approach)
  */
 export const APPLY_DIFF = gql`
 	mutation ApplyDiff($input: ApplyDiffInput!) {
 		applyDiff(input: $input) {
 			ok
 			latestVersion
-			latestState {
-				...BoardFields
+			latestImprint {
+				id
+				board {
+					...BoardFields
+				}
+				pool {
+					...TileFields
+				}
 			}
 			latestHistory {
 				tileId
-				before
-				after
+				before {
+					boardId
+					position {
+						x
+						y
+					}
+					size {
+						width
+						height
+					}
+				}
+				after {
+					boardId
+					position {
+						x
+						y
+					}
+					size {
+						width
+						height
+					}
+				}
 				timestamp
 				operationType
 			}
 		}
 	}
 	${BOARD_FRAGMENT}
+	${TILE_FRAGMENT}
 `
 
 // ====================
@@ -181,17 +203,10 @@ export const APPLY_DIFF = gql`
 // ====================
 
 /**
- * Variables for GetBoard query
+ * Variables for GetImprint query
  */
-export interface GetBoardVariables {
+export interface GetImprintVariables {
 	id: string
-}
-
-/**
- * Variables for GetAvailableTiles query
- */
-export interface GetAvailableTilesVariables {
-	boardId: string
 }
 
 /**
@@ -245,7 +260,7 @@ export interface SwapTilesVariables {
  */
 export interface ApplyDiffVariables {
 	input: {
-		boardId: string
+		imprintId: string
 		version: number
 		diff: {
 			tileId: string

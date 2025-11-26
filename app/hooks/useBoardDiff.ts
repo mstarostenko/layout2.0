@@ -14,7 +14,8 @@ import {
 	applyDiff,
 	generateRequestId,
 } from "~/utils/diff"
-import { GET_BOARD, GET_AVAILABLE_TILES, APPLY_DIFF } from "~/graphql/operations"
+import { GET_IMPRINT, APPLY_DIFF } from "~/graphql/operations"
+import type { Imprint } from "~/types/board"
 
 interface UseBoardDiffOptions {
 	boardId: string
@@ -38,30 +39,20 @@ export function useBoardDiff({ boardId, onConflict }: UseBoardDiffOptions) {
 	const [isPending, startTransition] = useTransition()
 	const [conflictMessage, setConflictMessage] = useState<string | null>(null)
 
-	// Fetch initial board state
+	// Fetch imprint (board + pool in one query)
 	const {
-		data: boardData,
-		loading: loadingBoard,
-		error: boardError,
-	} = useQuery<{ board: Board }>(GET_BOARD, {
+		data: imprintData,
+		loading,
+		error,
+	} = useQuery<{ imprint: Imprint }>(GET_IMPRINT, {
 		variables: { id: boardId },
-		fetchPolicy: "network-only", // Always fetch fresh data
-	})
-
-	// Fetch available tiles
-	const {
-		data: tilesData,
-		loading: loadingTiles,
-		error: tilesError,
-	} = useQuery<{ availableTiles: Tile[] }>(GET_AVAILABLE_TILES, {
-		variables: { boardId },
 		fetchPolicy: "network-only",
 	})
 
 	// History management with undo/redo
 	const historyManager = useHistory({
-		initialBoard: boardData?.board || ({} as Board),
-		tiles: tilesData?.availableTiles || [],
+		initialBoard: imprintData?.imprint.board || ({} as Board),
+		tiles: imprintData?.imprint.pool || [],
 	})
 
 	// React 19's useOptimistic for immediate UI updates
@@ -69,7 +60,7 @@ export function useBoardDiff({ boardId, onConflict }: UseBoardDiffOptions) {
 		historyManager.board,
 		(currentBoard: Board, diff: TileDiff) => {
 			try {
-				return applyDiff(currentBoard, diff, tilesData?.availableTiles || [])
+				return applyDiff(currentBoard, diff, imprintData?.imprint.pool || [])
 			} catch (error) {
 				console.error("Failed to apply optimistic diff:", error)
 				return currentBoard
@@ -98,7 +89,7 @@ export function useBoardDiff({ boardId, onConflict }: UseBoardDiffOptions) {
 				const response = await applyDiffMutation({
 					variables: {
 						input: {
-							boardId,
+							imprintId: boardId,
 							version: historyManager.board.version,
 							diff: {
 								tileId: diff.tileId,
@@ -113,25 +104,22 @@ export function useBoardDiff({ boardId, onConflict }: UseBoardDiffOptions) {
 				})
 
 				const result = (response.data as any)?.applyDiff as
-					| { ok: true; latestVersion: number }
-					| { ok: false; latestState: Board; latestHistory: TileDiff[]; latestVersion: number }
+					| { ok: true; latestVersion: number; latestImprint: Imprint }
+					| { ok: false; latestImprint: Imprint; latestHistory: TileDiff[]; latestVersion: number }
 					| undefined
 
 				if (result?.ok) {
-					// Success: Add diff to history and sync version
+					// Success: Add diff to history and sync board
 					historyManager.addDiff(diff)
-					historyManager.syncBoard({
-						...historyManager.board,
-						version: result.latestVersion,
-					})
+					historyManager.syncBoard(result.latestImprint.board)
 				} else {
-					// Conflict: Accept server state and history
+					// Conflict: Accept server's Imprint (board + pool)
 					const message = "Board was modified by another user. Your changes have been reverted."
 					setConflictMessage(message)
 
-					if (result?.latestState) {
-						historyManager.resetHistory(result.latestState, result.latestHistory || [])
-						onConflict?.(result.latestState, result.latestHistory || [])
+					if (result?.latestImprint) {
+						historyManager.resetHistory(result.latestImprint.board, result.latestHistory || [])
+						onConflict?.(result.latestImprint.board, result.latestHistory || [])
 					}
 
 					// Auto-dismiss conflict message after 5 seconds
@@ -152,16 +140,16 @@ export function useBoardDiff({ boardId, onConflict }: UseBoardDiffOptions) {
 	 */
 	const placeTile = useCallback(
 		async (tileId: string, position: Position) => {
-			const tile = tilesData?.availableTiles.find((t) => t.id === tileId)
+			const tile = imprintData?.imprint.pool.find((t) => t.id === tileId)
 			if (!tile) {
-				console.error(`Tile ${tileId} not found in available tiles`)
+				console.error(`Tile ${tileId} not found in pool`)
 				return
 			}
 
 			const diff = createPlaceTileDiff(tile, position, boardId)
 			await executeDiff(diff)
 		},
-		[boardId, tilesData, executeDiff]
+		[boardId, imprintData, executeDiff]
 	)
 
 	/**
@@ -169,31 +157,25 @@ export function useBoardDiff({ boardId, onConflict }: UseBoardDiffOptions) {
 	 */
 	const resizeTile = useCallback(
 		async (tileId: string, newSize: Dimensions) => {
-			// Find the tile (check both placed tiles and available tiles)
-			const placedTile = tilesData?.availableTiles.find((t) => t.id === tileId && t.boardId === boardId)
+			// Find the tile from board cells (tiles are now embedded in cells)
+			const placedTile = historyManager.board.cells.find((cell) => cell.tile?.id === tileId)?.tile
 
 			if (!placedTile) {
-				console.error(`Tile ${tileId} not found or not placed on board`)
+				console.error(`Tile ${tileId} not found on board`)
 				return
 			}
 
 			const diff = createResizeTileDiff(placedTile, newSize)
 			await executeDiff(diff)
 		},
-		[boardId, tilesData, executeDiff]
+		[historyManager.board, executeDiff]
 	)
-
-	// Determine overall loading state
-	const loading = loadingBoard || loadingTiles
-
-	// Determine if there's an error
-	const error = boardError || tilesError
 
 	return {
 		// State
 		board: optimisticBoard,
 		serverBoard: historyManager.board,
-		tiles: tilesData?.availableTiles || [],
+		pool: imprintData?.imprint.pool || [],
 		loading,
 		error,
 		isPending: isPending || mutationLoading,

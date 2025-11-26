@@ -31,9 +31,16 @@ export function Board({
 	canRedo,
 }: BoardProps) {
 	// Get tiles that are placed on this board
+	// Tiles are now embedded in cells, so extract unique tiles from cells
 	const placedTiles = useMemo(() => {
-		return tiles.filter((tile) => tile.boardId === board.id && tile.position !== null)
-	}, [tiles, board.id])
+		const tilesMap = new Map<string, Tile>()
+		for (const cell of board.cells) {
+			if (cell.tile !== null) {
+				tilesMap.set(cell.tile.id, cell.tile)
+			}
+		}
+		return Array.from(tilesMap.values())
+	}, [board.cells])
 
 	// Organize cells into rows for rendering
 	const rows = useMemo(() => {

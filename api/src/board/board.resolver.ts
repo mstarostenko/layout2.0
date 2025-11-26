@@ -1,19 +1,14 @@
 import { Resolver, Query, Mutation, Args } from "@nestjs/graphql";
 import { BoardStore } from "./board.store";
-import { BoardOperationResult, DiffMutationResponse, TileDiff } from "./board.types";
+import { BoardOperationResult, DiffMutationResponse, TileDiff, Imprint } from "./board.types";
 
 @Resolver("Board")
 export class BoardResolver {
   constructor(private readonly boardStore: BoardStore) {}
 
-  @Query("board")
-  getBoard(@Args("id") id: string) {
-    return this.boardStore.getBoard(id);
-  }
-
-  @Query("availableTiles")
-  getAvailableTiles(@Args("boardId") boardId: string) {
-    return this.boardStore.getAvailableTiles(boardId);
+  @Query("imprint")
+  getImprint(@Args("id") id: string): Imprint {
+    return this.boardStore.getImprint(id);
   }
 
   @Mutation("placeTile")
@@ -166,10 +161,10 @@ export class BoardResolver {
 
   @Mutation("applyDiff")
   applyDiff(@Args("input") input: any): DiffMutationResponse {
-    const { boardId, version, diff, clientRequestId } = input;
+    const { imprintId, version, diff, clientRequestId } = input;
 
     console.log(`[${clientRequestId}] Applying diff: ${diff.operationType} on tile ${diff.tileId}`);
 
-    return this.boardStore.applyDiff(boardId, version, diff);
+    return this.boardStore.applyDiff(imprintId, version, diff);
   }
 }

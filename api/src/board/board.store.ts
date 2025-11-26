@@ -4,7 +4,7 @@
  */
 
 import { Injectable } from '@nestjs/common';
-import { Board, Cell, Tile, TileDiff, DiffMutationResponse } from './board.types';
+import { Board, Cell, Tile, TileDiff, DiffMutationResponse, Imprint } from './board.types';
 
 interface BoardWithHistory {
   board: Board;
@@ -63,7 +63,7 @@ export class BoardStore {
     const cells: Cell[] = [];
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
-        cells.push({ x, y, tileId: null });
+        cells.push({ x, y, tile: null });
       }
     }
 
@@ -144,7 +144,7 @@ export class BoardStore {
         cell.y < tilePos.y + tile.size.height;
 
       if (isOccupied) {
-        return { ...cell, tileId: tile.id };
+        return { ...cell, tile };
       }
       return cell;
     });
@@ -161,8 +161,8 @@ export class BoardStore {
    */
   clearCellsForTile(board: Board, tileId: string): Board {
     const updatedCells = board.cells.map((cell) => {
-      if (cell.tileId === tileId) {
-        return { ...cell, tileId: null };
+      if (cell.tile?.id === tileId) {
+        return { ...cell, tile: null };
       }
       return cell;
     });
@@ -204,7 +204,7 @@ export class BoardStore {
         );
         if (!cell) return false;
 
-        if (cell.tileId !== null && cell.tileId !== excludeTileId) {
+        if (cell.tile !== null && cell.tile.id !== excludeTileId) {
           return false;
         }
       }
@@ -224,7 +224,7 @@ export class BoardStore {
     const additionalCells: Cell[] = [];
     for (let y = board.height; y < requiredHeight; y++) {
       for (let x = 0; x < board.width; x++) {
-        additionalCells.push({ x, y, tileId: null });
+        additionalCells.push({ x, y, tile: null });
       }
     }
 
@@ -233,6 +233,59 @@ export class BoardStore {
       height: requiredHeight,
       cells: [...board.cells, ...additionalCells],
     };
+  }
+
+  /**
+   * Get current Imprint for a board
+   * Computes pool by filtering tiles not on this board
+   */
+  getImprint(imprintId: string): Imprint {
+    const boardWithHistory = this.store.boards.get(imprintId);
+    if (!boardWithHistory) {
+      throw new Error(`Imprint ${imprintId} not found`);
+    }
+
+    // Pool = tiles with boardId=null
+    const pool = Array.from(this.store.tiles.values()).filter(
+      (tile) => tile.boardId === null,
+    );
+
+    return {
+      id: imprintId,
+      board: boardWithHistory.board,
+      pool,
+    };
+  }
+
+  /**
+   * Update tile object when diff is applied
+   * CRITICAL FIX: This was missing - tile objects weren't being updated
+   */
+  private updateTileFromDiff(imprintId: string, diff: TileDiff): void {
+    const tile = this.store.tiles.get(diff.tileId);
+    if (!tile) {
+      console.warn(`Tile ${diff.tileId} not found`);
+      return;
+    }
+
+    // Handle delete operation (after = null)
+    if (diff.after === null) {
+      this.store.tiles.set(diff.tileId, {
+        ...tile,
+        boardId: null,
+        position: null,
+      });
+      return;
+    }
+
+    // Handle insert or update operation
+    const updatedTile: Tile = {
+      ...tile,
+      boardId: imprintId,
+      ...(diff.after as any),
+    };
+
+    this.store.tiles.set(diff.tileId, updatedTile);
   }
 
   /**
@@ -253,14 +306,18 @@ export class BoardStore {
     if (current.board.version !== expectedVersion) {
       return {
         ok: false,
-        latestState: current.board,
-        latestHistory: current.history,
         latestVersion: current.board.version,
+        latestImprint: this.getImprint(boardId),
+        latestHistory: current.history,
       };
     }
 
     // Apply the diff to the board
     const newBoard = this.applyDiffToBoard(current.board, diff);
+
+    // CRITICAL FIX: Update the tile object itself
+    this.updateTileFromDiff(boardId, diff);
+
     let newHistory = [...current.history, diff];
 
     // Enforce 50-operation limit
@@ -274,6 +331,7 @@ export class BoardStore {
     return {
       ok: true,
       latestVersion: newBoard.version,
+      latestImprint: this.getImprint(boardId),
     };
   }
 

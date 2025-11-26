@@ -58,7 +58,7 @@ export class TileDiffInput {
 }
 
 export class ApplyDiffInput {
-    boardId: string;
+    imprintId: string;
     version: number;
     diff: TileDiffInput;
     clientRequestId: string;
@@ -77,7 +77,7 @@ export class Dimensions {
 export class Cell {
     x: number;
     y: number;
-    tileId?: Nullable<string>;
+    tile?: Nullable<Tile>;
 }
 
 export class Tile {
@@ -125,17 +125,21 @@ export class TileDiff {
     operationType: string;
 }
 
+export class Imprint {
+    id: string;
+    board: Board;
+    pool: Tile[];
+}
+
 export class DiffMutationResponse {
     ok: boolean;
     latestVersion?: Nullable<number>;
-    latestState?: Nullable<Board>;
+    latestImprint?: Nullable<Imprint>;
     latestHistory?: Nullable<TileDiff[]>;
 }
 
 export abstract class IQuery {
-    abstract board(id: string): Nullable<Board> | Promise<Nullable<Board>>;
-
-    abstract availableTiles(boardId: string): Tile[] | Promise<Tile[]>;
+    abstract imprint(id: string): Imprint | Promise<Imprint>;
 }
 
 export abstract class IMutation {

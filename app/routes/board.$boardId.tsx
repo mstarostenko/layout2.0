@@ -26,7 +26,7 @@ export default function BoardPage({ params }: Route.ComponentProps) {
 
 	const {
 		board,
-		tiles,
+		pool,
 		loading,
 		isPending,
 		conflictMessage,
@@ -95,7 +95,7 @@ export default function BoardPage({ params }: Route.ComponentProps) {
 	}
 
 	// Get the active tile for drag overlay
-	const activeTile = activeDragId ? tiles.find((t) => t.id === activeDragId) : null
+	const activeTile = activeDragId ? pool.find((t) => t.id === activeDragId) : null
 
 	return (
 		<DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
@@ -136,13 +136,13 @@ export default function BoardPage({ params }: Route.ComponentProps) {
 				)}
 
 				{/* Left sidebar: TileExplorer */}
-				<TileExplorer tiles={tiles} loading={loading} />
+				<TileExplorer tiles={pool} loading={loading} />
 
 				{/* Main content: Board */}
 				<div className="flex-1 overflow-auto bg-white p-8">
 					<Board
 						board={board}
-						tiles={tiles}
+						tiles={pool}
 						onTileDrop={(tileId, x, y) => {
 							placeTile(tileId, { x, y })
 						}}

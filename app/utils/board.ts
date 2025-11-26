@@ -12,7 +12,7 @@ export function createEmptyBoard(id: string, width: 4 = 4, height = 3): Board {
 	const cells: Cell[] = []
 	for (let y = 0; y < height; y++) {
 		for (let x = 0; x < width; x++) {
-			cells.push({ x, y, tileId: null })
+			cells.push({ x, y, tile: null })
 		}
 	}
 
@@ -86,7 +86,7 @@ export function canPlaceTile(board: Board, position: Position, size: Dimensions)
 	for (let dy = 0; dy < size.height; dy++) {
 		for (let dx = 0; dx < size.width; dx++) {
 			const cell = getCellAt(board, { x: position.x + dx, y: position.y + dy })
-			if (!cell || cell.tileId !== null) {
+			if (!cell || cell.tile !== null) {
 				return false
 			}
 		}
@@ -120,7 +120,7 @@ export function canResizeTile(board: Board, tile: Tile, newSize: Dimensions, _ti
 			if (!cell) return false
 
 			// Cell must be empty or belong to the tile being resized
-			if (cell.tileId !== null && cell.tileId !== tile.id) {
+			if (cell.tile !== null && cell.tile.id !== tile.id) {
 				return false
 			}
 		}
@@ -190,7 +190,7 @@ export function updateBoardCellsAfterPlacement(board: Board, tile: Tile): Board 
 			cell.y < tilePos.y + tile.size.height
 
 		if (isOccupied) {
-			return { ...cell, tileId: tile.id }
+			return { ...cell, tile }
 		}
 		return cell
 	})
@@ -208,8 +208,8 @@ export function updateBoardCellsAfterPlacement(board: Board, tile: Tile): Board 
  */
 export function updateBoardCellsAfterRemoval(board: Board, tileId: string): Board {
 	const newCells = board.cells.map((cell) => {
-		if (cell.tileId === tileId) {
-			return { ...cell, tileId: null }
+		if (cell.tile?.id === tileId) {
+			return { ...cell, tile: null }
 		}
 		return cell
 	})
@@ -231,7 +231,7 @@ export function expandBoardHeight(board: Board, newHeight: number): Board {
 	const additionalCells: Cell[] = []
 	for (let y = board.height; y < newHeight; y++) {
 		for (let x = 0; x < board.width; x++) {
-			additionalCells.push({ x, y, tileId: null })
+			additionalCells.push({ x, y, tile: null })
 		}
 	}
 
