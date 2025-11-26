@@ -44,16 +44,17 @@ app/                          # Frontend (React Router v7)
 │   └── index.ts              # Barrel exports
 │
 ├── hooks/                    # React hooks
-│   ├── useBoard.ts           # Main board state management
-│   ├── useOptimisticUpdates.ts # Conflict resolution
+│   ├── useBoardDiff.ts       # Main board state management (React 19 useOptimistic)
+│   ├── useHistory.ts         # Undo/redo history management
 │   └── index.ts              # Barrel exports
 │
 ├── types/                    # TypeScript types
-│   ├── board.ts              # Board, Tile, Cell types
-│   ├── operations.ts         # Operation types
+│   ├── board.ts              # Board, Tile, Cell, Imprint types
+│   ├── diff.ts               # TileDiff type for history
 │   └── index.ts              # Barrel exports
 │
 ├── utils/                    # Utility functions
+│   ├── diff.ts               # Diff creation and application logic
 │   └── board.ts              # Board manipulation utilities
 │
 ├── graphql/                  # GraphQL client layer
@@ -85,80 +86,160 @@ api/                          # Backend API Service (Nest.js)
 
 ## 🔑 Key Concepts
 
-### 1. Optimistic Updates
+### 1. Imprint Pattern (Core Architecture)
 
-The system uses **optimistic updates** to provide instant feedback:
-- User action → immediate UI update
-- Send request to server
-- On success: confirm optimistic state
-- On conflict: rollback to server state
-- On out-of-order response: ignore stale responses
+The **Imprint** is the central concept that solves tile synchronization:
 
-See `app/hooks/useOptimisticUpdates.ts` for implementation.
-
-### 2. Version-Based Concurrency Control
-
-Uses **Compare-And-Swap (CAS)** pattern:
-- Each board has a `version` number
-- Client sends `expectedVersion` with mutations
-- Server increments version on each change
-- If `expectedVersion ≠ currentVersion` → conflict
-
-### 3. Operation Queue
-
-Tracks pending operations with sequence numbers:
 ```typescript
-{
-  id: "uuid",           // clientRequestId
-  sequence: 1,          // Order of operations
-  type: "PLACE_TILE",   // Operation type
-  status: "PENDING",    // PENDING | CONFIRMED | FAILED
-  timestamp: 123456789
+interface Imprint {
+  id: string              // Imprint identifier (same as board ID)
+  board: Board {          // Board with embedded tiles in cells
+    cells: Cell[] {
+      x, y
+      tile: Tile | null   // Full tile object, not just ID
+    }
+  }
+  pool: Tile[]            // Unplaced tiles (computed by server)
 }
 ```
 
-This prevents out-of-order responses from corrupting state.
+**Key architectural decisions:**
+- **Single Atomic Query**: `GET_IMPRINT` returns board + pool together
+- **Server Computes Pool**: Server determines which tiles belong in pool (boardId=null)
+- **Client Trusts Server**: No client-side filtering or tile lookup logic
+- **Eliminates Sync Bugs**: Guaranteed consistency between board and pool
 
-### 4. Real-Time Collaboration
+See `app/hooks/useBoardDiff.ts` for implementation.
 
-Uses GraphQL subscriptions via WebSocket:
-- Client subscribes to `boardUpdated(boardId)`
-- Server broadcasts changes to all subscribers
-- Client merges updates with optimistic state
+### 2. Embedded Tile Architecture
+
+Cells contain **full Tile objects**, not just IDs:
+
+```typescript
+// NEW: Embedded tiles
+interface Cell {
+  x: number
+  y: number
+  tile: Tile | null  // Full object with all properties
+}
+
+// OLD: Reference-based (removed)
+interface Cell {
+  x: number
+  y: number
+  tileId: string | null  // Just an ID, requires lookup
+}
+```
+
+**Benefits:**
+- ✅ No tile lookups or filtering required
+- ✅ Type-safe access to tile properties
+- ✅ Simpler board rendering logic
+- ✅ GraphQL query returns complete data
+
+### 3. Diff-Based Operations with React 19
+
+The system uses **React 19's `useOptimistic`** for instant feedback with diff-based state updates:
+
+```typescript
+interface TileDiff {
+  tileId: string
+  before: Partial<Tile> | null  // null = insert
+  after: Partial<Tile> | null   // null = delete
+  timestamp: number
+  operationType: 'PLACE_TILE' | 'RESIZE_TILE' | 'REMOVE_TILE'
+}
+```
+
+**Flow:**
+- User action → create TileDiff
+- Apply optimistic update immediately via `useOptimistic`
+- Send `APPLY_DIFF` mutation to server
+- On success: confirm optimistic state, add to history
+- On conflict: accept server's Imprint and history
+- **Undo/Redo**: Replay diffs from history (max 50 operations)
+
+See `app/hooks/useBoardDiff.ts` and `app/utils/diff.ts` for implementation.
+
+### 4. Version-Based Concurrency Control
+
+Uses **Compare-And-Swap (CAS)** pattern:
+- Each board has a `version` number
+- Client sends `version` with `APPLY_DIFF` mutations
+- Server increments version on each successful change
+- If `version ≠ currentVersion` → conflict, server returns `ok: false` with latest Imprint
+
+### 5. Real-Time Collaboration (Pending)
+
+**Current state:** HTTP-only, no real-time updates
+
+**Planned:** GraphQL subscriptions via WebSocket:
+- PubSub infrastructure ready in Nest.js
+- Need to configure WebSocket transport
+- Client will subscribe to `boardUpdated(boardId)`
+- Server will broadcast changes to all subscribers
+
+See [BACKEND_IMPLEMENTATION.md](./BACKEND_IMPLEMENTATION.md#1-http-only-communication-no-websocket-subscriptions) for details
 
 ## 🎯 Data Model
+
+### Imprint (Aggregate Root)
+```typescript
+{
+  id: string              // Imprint identifier (same as board ID)
+  board: Board            // Board with embedded tiles
+  pool: Tile[]            // Unplaced tiles (computed by server)
+}
+```
+
+**Key feature:** Single atomic unit returned by `GET_IMPRINT` query, ensuring board and pool are always in sync.
 
 ### Board
 ```typescript
 {
   id: string
-  version: number        // For optimistic locking
+  version: number        // For optimistic locking (CAS)
   width: 4              // Fixed
-  height: number        // Dynamic (min 3)
-  cells: Cell[]         // Flat array
+  height: number        // Dynamic (min 3, expands automatically)
+  cells: Cell[]         // Flat array with embedded tiles
   updatedAt: string     // ISO timestamp
   updatedBy: string     // User ID
 }
 ```
 
-### Tile
-```typescript
-{
-  id: string
-  boardId: string | null     // null = in TileExplorer
-  position: Position | null  // null = in TileExplorer
-  size: { width: 1-3, height: 1-3 }
-}
-```
-
-### Cell
+### Cell (with Embedded Tile)
 ```typescript
 {
   x: number          // 0-3
   y: number          // 0-infinity
-  tileId: string | null  // null = empty
+  tile: Tile | null  // Full tile object (not just ID!)
 }
 ```
+
+**Important:** Cells contain complete Tile objects, not just IDs. This eliminates lookups and ensures type-safe access.
+
+### Tile
+```typescript
+{
+  id: string
+  boardId: string | null     // null = in pool, non-null = on board
+  position: Position | null  // null = in pool
+  size: { width: 1-3, height: 1-3 }
+}
+```
+
+### TileDiff (for Undo/Redo)
+```typescript
+{
+  tileId: string
+  before: Partial<Tile> | null  // null = tile didn't exist (insert)
+  after: Partial<Tile> | null   // null = tile removed (delete)
+  timestamp: number
+  operationType: 'PLACE_TILE' | 'RESIZE_TILE' | 'REMOVE_TILE'
+}
+```
+
+**Purpose:** Tracks partial state changes for history management. Server maintains last 50 diffs per board.
 
 ## 🚀 Usage
 
@@ -183,33 +264,58 @@ pnpm dev:web   # Frontend only
 
 Navigate to `http://localhost:4283/board/:boardId` to view a specific board.
 
-### Main Hook: `useBoard`
+### Main Hook: `useBoardDiff`
 
 ```typescript
 const {
-  board,                  // Current board state (optimistic)
+  board,                  // Current board state (with optimistic updates)
   serverBoard,            // Last confirmed server state
-  tiles,                  // All tiles (on board + in explorer)
+  pool,                   // Unplaced tiles (computed by server)
   loading,                // Initial load state
-  hasPendingOperations,   // Are updates syncing?
-  conflictMessage,        // Conflict notification
+  isPending,              // Are mutations in progress?
+  conflictMessage,        // Conflict notification message
   placeTile,              // (tileId, position) => Promise
   resizeTile,             // (tileId, newSize) => Promise
-  swapTiles,              // (source, target, maintain) => Promise
-} = useBoard({ boardId })
+  undo,                   // () => void - Undo last operation
+  redo,                   // () => void - Redo last undone operation
+  canUndo,                // boolean - Can undo?
+  canRedo,                // boolean - Can redo?
+} = useBoardDiff({
+  boardId,
+  onConflict: (serverBoard, serverHistory) => {
+    // Handle conflicts (optional callback)
+  }
+})
 ```
+
+**Key differences from old `useBoard`:**
+- Returns `pool` instead of `tiles` (server computes which tiles are available)
+- Returns `undo`/`redo` functions with `canUndo`/`canRedo` flags
+- `swapTiles` not yet implemented (use placeTile/resizeTile for now)
+- Uses React 19's `useOptimistic` internally for instant UI updates
 
 ### Component Usage
 
 ```tsx
 <Board
   board={board}
-  tiles={tiles}
+  tiles={pool}  // Pass pool (unplaced tiles) not all tiles
   onTileDrop={(tileId, x, y) => placeTile(tileId, { x, y })}
   onTileResize={(tileId, newSize) => resizeTile(tileId, newSize)}
-  hasPendingOperations={hasPending}
+  hasPendingOperations={isPending}
+  onUndo={undo}
+  onRedo={redo}
+  canUndo={canUndo}
+  canRedo={canRedo}
+/>
+
+<TileExplorer
+  tiles={pool}  // Pool contains unplaced tiles only
+  loading={loading}
 />
 ```
+
+**Note:** The Board component receives `pool` (not `tiles`) because the server computes which tiles belong in the pool.
 
 ## 🔌 GraphQL Integration
 
@@ -228,169 +334,367 @@ The backend includes Apollo Sandbox for testing and exploring the API:
 
 **Quick Test Query:**
 ```graphql
-query GetBoard {
-  board(id: "board-1") {
+query GetImprint {
+  imprint(id: "board-1") {
     id
-    version
-    width
-    height
-    cells {
-      x
-      y
-      tileId
+    board {
+      id
+      version
+      width
+      height
+      cells {
+        x
+        y
+        tile {
+          id
+          size { width height }
+        }
+      }
+    }
+    pool {
+      id
+      size { width height }
     }
   }
 }
 ```
 
 ### Queries
-```graphql
-query GetBoard($id: ID!) {
-  board(id: $id) { ... }
-}
 
-query GetAvailableTiles($boardId: ID!) {
-  availableTiles(boardId: $boardId) { ... }
-}
-```
-
-### Mutations
+#### GET_IMPRINT (Primary Query)
 ```graphql
-mutation PlaceTile($input: PlaceTileInput!) {
-  placeTile(input: $input) {
-    success
-    board { ... }
-    conflict { ... }
-    appliedVersion
+query GetImprint($id: ID!) {
+  imprint(id: $id) {
+    id
+    board {
+      id
+      version
+      width
+      height
+      cells {
+        x
+        y
+        tile {
+          id
+          boardId
+          position { x y }
+          size { width height }
+        }
+      }
+      updatedAt
+      updatedBy
+    }
+    pool {
+      id
+      boardId
+      position { x y }
+      size { width height }
+    }
   }
 }
 ```
 
-### Subscriptions
+**Benefits:** Single atomic query returns board with embedded tiles + pool of unplaced tiles.
+
+### Mutations
+
+#### APPLY_DIFF (Primary Mutation)
+```graphql
+mutation ApplyDiff($input: ApplyDiffInput!) {
+  applyDiff(input: $input) {
+    ok
+    latestVersion
+    latestImprint {
+      board { ... }
+      pool { ... }
+    }
+    latestHistory {
+      tileId
+      before { ... }
+      after { ... }
+      timestamp
+      operationType
+    }
+  }
+}
+```
+
+**Usage:**
+- Place tile: `before: null`, `after: { boardId, position, size }`
+- Resize tile: `before: { size }`, `after: { size }`
+- Remove tile: `before: { boardId, position, size }`, `after: null`
+
+**Returns:** Latest Imprint on both success and conflict, plus history on conflict.
+
+#### Legacy Mutations (Deprecated)
+```graphql
+mutation PlaceTile($input: PlaceTileInput!) {
+  placeTile(input: $input) { success board { ... } conflict { ... } }
+}
+
+mutation ResizeTile($input: ResizeTileInput!) {
+  resizeTile(input: $input) { success board { ... } conflict { ... } }
+}
+```
+
+**Note:** These still work but `applyDiff` is preferred for consistency.
+
+### Subscriptions (Not Yet Active)
+
 ```graphql
 subscription BoardUpdated($boardId: ID!) {
   boardUpdated(boardId: $boardId) { ... }
 }
 ```
 
+**Status:** PubSub infrastructure ready, needs WebSocket server configuration. See [BACKEND_IMPLEMENTATION.md](./BACKEND_IMPLEMENTATION.md#1-http-only-communication-no-websocket-subscriptions).
+
+## ✅ Implemented (MVP Status)
+
+The following features are **fully implemented and working**:
+
+### 1. Core Board Functionality
+- ✅ **Imprint-based architecture** - Single atomic query for board + pool
+- ✅ **Embedded tiles in cells** - No ID lookups required
+- ✅ **Drag and drop** - Place tiles from TileExplorer to Board
+- ✅ **Tile placement** - `placeTile` mutation with optimistic updates
+- ✅ **Tile resizing** - `resizeTile` mutation (1×1 to 3×3)
+- ✅ **Undo/Redo** - History management with 50-operation limit
+- ✅ **Conflict detection** - Version-based CAS with server reconciliation
+- ✅ **Optimistic updates** - React 19's `useOptimistic` for instant feedback
+
+### 2. GraphQL API
+- ✅ **GET_IMPRINT query** - Returns board + pool atomically
+- ✅ **APPLY_DIFF mutation** - Universal diff-based mutation
+- ✅ **Version-based CAS** - Prevents concurrent modification bugs
+- ✅ **History tracking** - Server maintains last 50 diffs per board
+- ✅ **Conflict responses** - Returns latest Imprint on conflicts
+
+### 3. Developer Experience
+- ✅ **Apollo Sandbox** - Interactive GraphQL IDE at port 4000
+- ✅ **TypeScript** - Full type safety across frontend and backend
+- ✅ **Hot reload** - Frontend HMR working (backend has Nest.js watch mode)
+- ✅ **Seed data** - Demo board with 6 tiles ready to use
+
 ## ⚠️ Not Yet Implemented
 
 The following features are **planned but not implemented**:
 
-### 1. Drag and Drop (✅ Partially Implemented)
-- **Library**: dnd-kit ✅ Installed
-- **Basic functionality**: ✅ Implemented
-  - `DndContext` wrapper ✅
-  - `useDraggable` for tiles ✅
-  - `useDroppable` for cells ✅
-  - Drag overlay for visual feedback ✅
-  - Basic tile placement from TileExplorer to Board ✅
-- **Advanced features**: ⚠️ Not yet implemented
-  - Custom collision detection for multi-cell tiles
-  - Dragging tiles between board cells (repositioning)
-  - Tile swapping via drag and drop
+### 1. Advanced Drag and Drop
+- **Custom collision detection** for multi-cell tiles
+- **Dragging tiles between board cells** (repositioning)
+- **Tile swapping via drag and drop** with hotkey detection
+- Multi-tile swap detection (e.g., 1×2 ↔ 1×1 + 1×1)
 
-### 2. Swap Tile Implementation
+### 2. Swap Tile Mutation
 - **Backend resolver**: Currently throws "Not implemented" error
 - **Without maintaining size**: Tiles adopt each other's sizes
 - **With maintaining size**: Tiles keep sizes, need matching area
-- **Hotkey detection**: Hold key while dragging to switch modes
-- See [BACKEND_IMPLEMENTATION.md](./BACKEND_IMPLEMENTATION.md#2-swaptiles-not-implemented) for details
+- See [BACKEND_IMPLEMENTATION.md](./BACKEND_IMPLEMENTATION.md#3-swaptiles-not-implemented) for details
 
-### 3. WebSocket Subscriptions
+### 3. WebSocket Subscriptions (Real-Time Collaboration)
+- **Current state**: HTTP-only, no real-time updates
 - **PubSub infrastructure**: ✅ Ready in Nest.js
 - **WebSocket server**: Need to configure WebSocket transport in Nest.js
-- **Client subscription**: Commented out, ready to enable
-- See [BACKEND_IMPLEMENTATION.md](./BACKEND_IMPLEMENTATION.md#websocket-subscriptions) for details
+- **Client subscription**: Code ready, just needs WebSocket endpoint
+- See [BACKEND_IMPLEMENTATION.md](./BACKEND_IMPLEMENTATION.md#1-http-only-communication-no-websocket-subscriptions) for details
 
-### 4. Advanced Features
-- Multi-tile swap detection (e.g., 1×2 ↔ 1×1 + 1×1)
-- Undo/redo operations
-- Board history/audit log
+### 4. Advanced Features (Future)
 - User presence indicators
 - Cursor tracking for collaborators
+- Board history/audit log beyond 50 operations
 - Database persistence (currently in-memory store)
+- Multi-board support with board list view
 
 ## 🧪 Testing
 
-Currently no tests are written. Recommended test structure:
+Currently no automated tests are written. Manual testing has been performed:
 
+✅ **Manually tested:**
+- Board loading and rendering
+- Tile placement via drag and drop
+- Tile resizing
+- Undo/redo operations
+- Conflict detection and resolution
+- Optimistic UI updates
+
+**Recommended test structure:**
 ```
 tests/
 ├── board.test.tsx           # Board component tests
-├── useBoard.test.ts         # Hook logic tests
-├── optimistic.test.ts       # Optimistic update tests
+├── useBoardDiff.test.ts     # Hook logic tests (diff-based)
+├── useHistory.test.ts       # History management tests
+├── diff.test.ts             # Diff engine tests
 └── utils/
     └── board.test.ts        # Utility function tests
 ```
 
+**Test priorities:**
+1. Diff engine (`app/utils/diff.ts`) - Core logic for applying diffs
+2. History management (`app/hooks/useHistory.ts`) - Undo/redo logic
+3. `useBoardDiff` hook - Integration tests with mocked GraphQL
+4. Board component - UI interaction tests
+
 ## 🐛 Known Limitations
 
-1. **Basic drag-and-drop only** - Advanced features (repositioning, swapping) not implemented
-2. **Swap tiles not implemented** - Backend resolver throws error
-3. **WebSocket subscriptions pending** - PubSub ready, need WebSocket server
-4. **No persistence** - Board state is in-memory only (lost on restart)
-5. **Cell size is hardcoded** - 100px × 100px cells
-6. **No hot-reload for API** - Must manually restart API service for code changes (Nest.js watch mode enabled)
-7. **CSRF protection disabled** - Development only, must enable for production
+### MVP Constraints
+
+1. **HTTP-Only Communication**
+   - No real-time collaboration via WebSocket
+   - Users don't see other users' changes until they perform an action
+   - Mitigation: PubSub infrastructure ready, just needs WebSocket transport
+
+2. **History Limited to 50 Operations**
+   - Undo/redo limited to last 50 operations per board
+   - Older history is discarded
+   - Rationale: Memory efficiency for in-memory storage
+
+3. **Basic Drag-and-Drop Only**
+   - Can only place tiles from TileExplorer to Board
+   - Cannot reposition tiles on board via drag
+   - Cannot swap tiles via drag and drop
+   - Workaround: Remove and re-place tiles manually
+
+4. **Swap Tiles Not Implemented**
+   - Backend `swapTiles` mutation throws "Not implemented" error
+   - Feature exists in design but not coded yet
+
+5. **In-Memory Storage Only**
+   - Data lost on server restart
+   - Demo/development only, not production-ready
+   - Mitigation: Seed data re-initializes on startup
+
+### Technical Limitations
+
+6. **No Automated Tests**
+   - Manual testing only
+   - Risk of regressions during refactoring
+
+7. **Embedded Tiles Increase Query Size**
+   - GET_IMPRINT returns full Tile objects in cells
+   - Larger response size vs ID references
+   - Acceptable tradeoff: Eliminates lookups, simplifies client code
+
+8. **CSRF Protection Disabled**
+   - Development only, vulnerable to CSRF attacks
+   - Must enable for production with origin allowlist
+
+9. **Fixed Board Width (4 columns)**
+   - Height is dynamic, but width is hardcoded to 4
+   - Design decision: Simplifies tile placement logic
 
 ## 📚 Next Steps
 
-### Immediate Priority
+### ✅ Completed (MVP)
 
-1. **Frontend Integration Testing** ⚡
-   - ✅ Start dev server: `pnpm dev`
-   - ✅ Navigate to `http://localhost:4283/board/board-1` in browser
-   - Test board loading and rendering with live API
-   - Test placing tiles via drag-and-drop
-   - Verify optimistic updates work correctly
-   - Test conflict detection and rollback
+1. **Frontend Integration** ✅
+   - ✅ Dev server running: `pnpm dev`
+   - ✅ Board loading and rendering working
+   - ✅ Tile placement via drag-and-drop working
+   - ✅ Optimistic updates with React 19 working
+   - ✅ Conflict detection and resolution working
+   - ✅ Undo/redo functionality working
 
-2. **Advanced Drag-and-Drop Features**
-   - ✅ Basic tile placement from TileExplorer ✅
-   - Implement repositioning tiles on the board
-   - Implement tile swapping via drag-and-drop
-   - Add custom collision detection for multi-cell tiles
+### Immediate Priorities (Post-MVP)
+
+1. **WebSocket Subscriptions** 🔄
+   - Configure WebSocket transport in Nest.js GraphQL module
+   - Enable subscription endpoint in Apollo Server
+   - Uncomment client-side subscription code
+   - Test real-time updates with multiple browser tabs
+   - **Impact**: Real-time collaboration
+
+2. **Swap Tiles Implementation** 🔄
+   - Implement backend `swapTiles` mutation (currently throws error)
+   - Add swap without size maintain (tiles adopt each other's sizes)
+   - Add swap with size maintain (area matching required)
+   - Implement drag-and-drop tile swapping on board
    - Add hotkey detection for swap mode switching
+   - See [BACKEND_IMPLEMENTATION.md](./BACKEND_IMPLEMENTATION.md#3-swaptiles-not-implemented)
+   - **Impact**: Users can swap tiles instead of remove + re-place
 
-3. **WebSocket Subscriptions**
-   - Configure WebSocket transport in Nest.js
-   - Enable GraphQL subscriptions over WebSocket
-   - Enable client-side subscription code
-   - Test real-time collaboration with multiple browser tabs
-
-4. **Complete Swap Implementation**
-   - Implement swap without size maintain
-   - Implement swap with size maintain (area matching)
-   - Add hotkey detection for mode switching
-   - See [BACKEND_IMPLEMENTATION.md](./BACKEND_IMPLEMENTATION.md#swap-tiles-implementation)
+3. **Advanced Drag-and-Drop** 🔄
+   - Implement repositioning tiles on the board (drag to new position)
+   - Add custom collision detection for multi-cell tiles
+   - Improve drag overlay visuals
+   - **Impact**: Better UX for tile management
 
 ### Future Enhancements
 
-5. **Database Persistence**
-   - Choose database (PostgreSQL recommended)
-   - Create schema/migrations
-   - Replace in-memory store with DB queries
+4. **Automated Testing** 📝
+   - Write unit tests for diff engine (`app/utils/diff.ts`)
+   - Write tests for history management (`app/hooks/useHistory.ts`)
+   - Write integration tests for `useBoardDiff` hook
+   - Add E2E tests with Playwright for drag-and-drop
+   - **Impact**: Prevent regressions, safer refactoring
 
-6. **Polish & Testing**
-   - Write unit tests for utilities
-   - Write integration tests for hooks
-   - Add E2E tests with Playwright
-   - Improve error handling and loading states
+5. **Database Persistence** 💾
+   - Choose database (PostgreSQL recommended)
+   - Create schema/migrations for boards, tiles, history
+   - Replace in-memory store with database queries
+   - Add connection pooling and caching (Redis)
+   - **Impact**: Production-ready, data survives restarts
+
+6. **Performance Optimizations** ⚡
+   - Paginate history (currently loads all 50 diffs)
+   - Add GraphQL query batching
+   - Optimize bundle size (code splitting)
+   - Add service worker for offline support
+   - **Impact**: Faster load times, better UX
 
 ## 🤝 Contributing
 
 When extending this system:
 
-1. **Maintain type safety** - All operations should be typed
-2. **Follow optimistic update pattern** - Queue → Apply → Confirm/Rollback
-3. **Handle conflicts gracefully** - Always show user what happened
-4. **Keep components pure** - Business logic in hooks, not components
-5. **Document complex algorithms** - Especially spatial logic
+1. **Maintain Type Safety** - All operations should be fully typed
+   - Use TypeScript interfaces from `app/types/board.ts` and `app/types/diff.ts`
+   - Never use `any` unless absolutely necessary
+
+2. **Follow Diff-Based Pattern** - All state changes should be diffs
+   - Create diffs with `createPlaceTileDiff()`, `createResizeTileDiff()`, etc.
+   - Apply diffs with `applyDiff()` from `app/utils/diff.ts`
+   - Always include `before` and `after` states for undo/redo
+
+3. **Use React 19's useOptimistic** - For instant feedback
+   - Optimistic updates should be applied immediately via `useOptimistic`
+   - Server confirmation updates the confirmed state
+   - Conflicts trigger state reset to server's Imprint
+
+4. **Handle Conflicts Gracefully** - Always show user what happened
+   - On conflict, accept server's Imprint (source of truth)
+   - Display clear conflict messages to users
+   - Never silently discard user's changes
+
+5. **Trust Server Computations** - Don't duplicate logic
+   - Server computes pool (tiles with boardId=null)
+   - Client trusts server's Imprint (board + pool)
+   - No client-side tile filtering or lookups
+
+6. **Keep Components Pure** - Business logic in hooks, not components
+   - All board logic should be in `useBoardDiff` hook
+   - Components only handle UI rendering and event handling
+   - Use hooks for state management
+
+7. **Document Complex Algorithms** - Especially spatial logic
+   - Comment tile placement validation
+   - Explain collision detection
+   - Document swap algorithms when implemented
 
 ## 📖 References
 
+### Frontend Technologies
+- [React 19 - useOptimistic Hook](https://react.dev/reference/react/useOptimistic)
+- [React Router v7 Documentation](https://reactrouter.com/)
 - [dnd-kit Documentation](https://docs.dndkit.com/)
-- [Apollo Client Optimistic UI](https://www.apollographql.com/docs/react/performance/optimistic-ui/)
-- [React Router v7 Docs](https://reactrouter.com/)
+- [Apollo Client - Optimistic UI](https://www.apollographql.com/docs/react/performance/optimistic-ui/)
 - [GraphQL Subscriptions](https://www.apollographql.com/docs/react/data/subscriptions/)
+
+### Backend Technologies
+- [Nest.js Documentation](https://docs.nestjs.com/)
+- [Apollo Server Documentation](https://www.apollographql.com/docs/apollo-server/)
+- [GraphQL Schema Design](https://www.apollographql.com/docs/apollo-server/schema/schema/)
+
+### Architecture Patterns
+- [Compare-And-Swap (CAS)](https://en.wikipedia.org/wiki/Compare-and-swap)
+- [Optimistic Concurrency Control](https://en.wikipedia.org/wiki/Optimistic_concurrency_control)
+- [Aggregate Pattern (DDD)](https://martinfowler.com/bliki/DDD_Aggregate.html)
