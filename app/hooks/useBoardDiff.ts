@@ -49,9 +49,20 @@ export function useBoardDiff({ boardId, onConflict }: UseBoardDiffOptions) {
 		fetchPolicy: "network-only",
 	})
 
+	// Create a default empty board for initial load
+	const defaultBoard: Board = {
+		id: boardId,
+		version: 0,
+		width: 4,
+		height: 3,
+		cells: [],
+		updatedAt: new Date().toISOString(),
+		updatedBy: "system",
+	}
+
 	// History management with undo/redo
 	const historyManager = useHistory({
-		initialBoard: imprintData?.imprint.board || ({} as Board),
+		initialBoard: imprintData?.imprint.board || defaultBoard,
 		tiles: imprintData?.imprint.pool || [],
 	})
 

@@ -23,14 +23,6 @@ export const DIMENSIONS_FRAGMENT = gql`
 	}
 `
 
-export const CELL_FRAGMENT = gql`
-	fragment CellFields on Cell {
-		x
-		y
-		tileId
-	}
-`
-
 export const TILE_FRAGMENT = gql`
 	fragment TileFields on Tile {
 		id
@@ -44,6 +36,17 @@ export const TILE_FRAGMENT = gql`
 	}
 	${POSITION_FRAGMENT}
 	${DIMENSIONS_FRAGMENT}
+`
+
+export const CELL_FRAGMENT = gql`
+	fragment CellFields on Cell {
+		x
+		y
+		tile {
+			...TileFields
+		}
+	}
+	${TILE_FRAGMENT}
 `
 
 export const BOARD_FRAGMENT = gql`
