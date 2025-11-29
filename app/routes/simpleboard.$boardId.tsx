@@ -56,6 +56,7 @@ export default function SimpleBoardPage({ params }: Route.ComponentProps) {
   }, []);
 
   function addNewTodo() {
+    // biome-ignore lint/suspicious/noConsole: Demo logging
     console.log("addNewTodo(): Adding todo:", newTodo);
     startTransition(async () => {
       setOptimisticTodos(newTodo);
@@ -65,27 +66,93 @@ export default function SimpleBoardPage({ params }: Route.ComponentProps) {
     });
   }
 
+  // Determine which todos are pending (in optimisticTodos but not in todos)
+  const serverTodoIds = new Set(todos.map((t) => t.id));
+  const pendingTodoIds = new Set(
+    optimisticTodos.filter((t) => !serverTodoIds.has(t.id)).map((t) => t.id)
+  );
+
+  // biome-ignore lint/suspicious/noConsole: Demo logging
+  console.log("🔷 Render state:", {
+    serverTodos: todos.length,
+    optimisticTodos: optimisticTodos.length,
+    pendingCount: pendingTodoIds.size,
+    isPending,
+  });
+
   return (
-    <>
-      <h1>Todos</h1>
-      <ul>
-        {optimisticTodos.map((todo) => (
-          <li key={todo.id}>{todo.text}</li>
-        ))}
+    <div style={{ padding: "20px", maxWidth: "600px", margin: "0 auto" }}>
+      <h1>Todos - Original useOptimistic</h1>
+      <p style={{ color: "#666", fontSize: "14px", marginBottom: "20px" }}>
+        Your original example with styles and debug info
+      </p>
+
+      <ul style={{ listStyle: "none", padding: 0, marginBottom: "20px" }}>
+        {optimisticTodos.map((todo) => {
+          const isPendingTodo = pendingTodoIds.has(todo.id);
+          return (
+            <li
+              key={todo.id}
+              style={{
+                padding: "10px",
+                marginBottom: "8px",
+                background: isPendingTodo ? "#fff3cd" : "#f5f5f5",
+                borderRadius: "4px",
+                opacity: isPendingTodo ? 0.7 : 1,
+                borderLeft: isPendingTodo ? "3px solid #ffc107" : "none",
+              }}
+            >
+              {todo.text}
+              {isPendingTodo && (
+                <span style={{ marginLeft: "8px", fontSize: "12px", color: "#856404" }}>
+                  (saving...)
+                </span>
+              )}
+            </li>
+          );
+        })}
       </ul>
-      <div>
+
+      <div style={{ display: "flex", gap: "8px", marginBottom: "20px" }}>
         <input
           type="text"
           value={newTodo}
           onChange={(e) => setNewTodo(e.target.value)}
           onKeyUp={(e) => {
-            if (e.key === "Enter") {
+            if (e.key === "Enter" && newTodo.trim()) {
+              // biome-ignore lint/suspicious/noConsole: Demo logging
               console.log("Adding todo:", newTodo);
               addNewTodo();
             }
           }}
+          placeholder="Enter a new todo and press Enter..."
+          style={{
+            flex: 1,
+            padding: "8px 12px",
+            border: "1px solid #ddd",
+            borderRadius: "4px",
+            fontSize: "14px",
+          }}
         />
       </div>
-    </>
+
+      <div
+        style={{
+          marginTop: "20px",
+          padding: "12px",
+          background: "#f0f8ff",
+          borderRadius: "4px",
+          fontSize: "12px",
+        }}
+      >
+        <strong>State:</strong>
+        <ul style={{ margin: "8px 0 0 0", paddingLeft: "20px" }}>
+          <li>isPending: {isPending ? "true" : "false"}</li>
+          <li>Server todos: {todos.length}</li>
+          <li>Optimistic todos: {optimisticTodos.length}</li>
+          <li>Pending count: {pendingTodoIds.size}</li>
+        </ul>
+      </div>
+    </div>
   );
 }
