@@ -3,13 +3,7 @@
  * Uses React Router loaders/actions for data fetching and mutations
  */
 
-import {
-  useOptimistic,
-  useCallback,
-  useState,
-  useTransition,
-  useEffect,
-} from "react";
+import { useOptimistic, useState, useTransition, useEffect } from "react";
 import { useFetcher, useLoaderData } from "react-router";
 import type { Board, Tile, Position, Dimensions } from "~/types/board";
 import type { TileDiff } from "~/types/diff";
@@ -87,38 +81,35 @@ export function useBoardDiff({ boardId, onConflict }: UseBoardDiffOptions) {
    * Execute a diff operation with optimistic update
    * Handles success and conflict scenarios
    */
-  const executeDiff = useCallback(
-    async (diff: TileDiff) => {
-      // Track this diff for later (when response arrives)
-      setLastDiff(diff);
+  const executeDiff = async (diff: TileDiff) => {
+    // Track this diff for later (when response arrives)
+    setLastDiff(diff);
 
-      // Apply optimistic update immediately
-      startTransition(() => {
-        addOptimisticUpdate(diff);
-      });
+    // Apply optimistic update immediately
+    startTransition(() => {
+      addOptimisticUpdate(diff);
+    });
 
-      // Prepare FormData for action
-      const formData = new FormData();
-      formData.set("intent", "applyDiff");
-      formData.set(
-        "input",
-        JSON.stringify({
-          imprintId: boardId,
-          version: historyManager.board.version,
-          diff: {
-            tileId: diff.tileId,
-            before: stripTypename(diff.before),
-            after: stripTypename(diff.after),
-            operationType: diff.operationType,
-          },
-        }),
-      );
+    // Prepare FormData for action
+    const formData = new FormData();
+    formData.set("intent", "applyDiff");
+    formData.set(
+      "input",
+      JSON.stringify({
+        imprintId: boardId,
+        version: historyManager.board.version,
+        diff: {
+          tileId: diff.tileId,
+          before: stripTypename(diff.before),
+          after: stripTypename(diff.after),
+          operationType: diff.operationType,
+        },
+      }),
+    );
 
-      // Submit to React Router action
-      fetcher.submit(formData, { method: "POST" });
-    },
-    [boardId, historyManager, fetcher, addOptimisticUpdate],
-  );
+    // Submit to React Router action
+    fetcher.submit(formData, { method: "POST" });
+  };
 
   // Handle fetcher response when it arrives
   useEffect(() => {
@@ -155,47 +146,41 @@ export function useBoardDiff({ boardId, onConflict }: UseBoardDiffOptions) {
   /**
    * Place a tile from TileExplorer onto the board
    */
-  const placeTile = useCallback(
-    async (tileId: string, position: Position) => {
-      const tile = imprint?.pool.find((t) => t.id === tileId);
-      if (!tile) {
-        // biome-ignore lint/suspicious/noConsole: Development debugging
-        console.error(`Tile ${tileId} not found in pool`);
-        return;
-      }
+  const placeTile = async (tileId: string, position: Position) => {
+    const tile = imprint?.pool.find((t) => t.id === tileId);
+    if (!tile) {
+      // biome-ignore lint/suspicious/noConsole: Development debugging
+      console.error(`Tile ${tileId} not found in pool`);
+      return;
+    }
 
-      const diff = createPlaceTileDiff(tile, position, boardId);
-      await executeDiff(diff);
-    },
-    [boardId, imprint, executeDiff],
-  );
+    const diff = createPlaceTileDiff(tile, position, boardId);
+    await executeDiff(diff);
+  };
 
   /**
    * Resize a tile at its current position
    */
-  const resizeTile = useCallback(
-    async (tileId: string, newSize: Dimensions) => {
-      // Find the tile from board cells (tiles are now embedded in cells)
-      const placedTile = historyManager.board.cells.find(
-        (cell) => cell.tile?.id === tileId,
-      )?.tile;
+  const resizeTile = async (tileId: string, newSize: Dimensions) => {
+    // Find the tile from board cells (tiles are now embedded in cells)
+    const placedTile = historyManager.board.cells.find(
+      (cell) => cell.tile?.id === tileId,
+    )?.tile;
 
-      if (!placedTile) {
-        console.error(`Tile ${tileId} not found on board`);
-        return;
-      }
+    if (!placedTile) {
+      console.error(`Tile ${tileId} not found on board`);
+      return;
+    }
 
-      const diff = createResizeTileDiff(placedTile, newSize);
-      await executeDiff(diff);
-    },
-    [historyManager.board, executeDiff],
-  );
+    const diff = createResizeTileDiff(placedTile, newSize);
+    await executeDiff(diff);
+  };
 
   /**
    * Undo the last operation
    * Updates local history first, then syncs with server
    */
-  const undo = useCallback(async () => {
+  const undo = async () => {
     if (historyManager.history.past.length === 0) {
       // biome-ignore lint/suspicious/noConsole: Development debugging
       console.warn("Cannot undo: no operations in history");
@@ -235,13 +220,13 @@ export function useBoardDiff({ boardId, onConflict }: UseBoardDiffOptions) {
 
     // Submit to React Router action
     fetcher.submit(formData, { method: "POST" });
-  }, [boardId, historyManager, fetcher]);
+  };
 
   /**
    * Redo the last undone operation
    * Updates local history first, then syncs with server
    */
-  const redo = useCallback(async () => {
+  const redo = async () => {
     if (historyManager.history.future.length === 0) {
       // biome-ignore lint/suspicious/noConsole: Development debugging
       console.warn("Cannot redo: no operations to redo");
@@ -273,7 +258,7 @@ export function useBoardDiff({ boardId, onConflict }: UseBoardDiffOptions) {
 
     // Submit to React Router action
     fetcher.submit(formData, { method: "POST" });
-  }, [boardId, historyManager, fetcher]);
+  };
 
   return {
     // State

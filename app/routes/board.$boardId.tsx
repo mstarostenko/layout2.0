@@ -84,6 +84,16 @@ export async function action({ request }: Route.ActionArgs) {
 		const input = ApplyDiffInputSchema.parse(JSON.parse(inputJson))
 
 		try {
+			// DEMO: Add artificial delay to see optimistic UI in action
+			// Set to 0 to disable, or any milliseconds value (e.g., 2000 for 2 seconds)
+			const ARTIFICIAL_DELAY_MS = 2000
+
+			if (ARTIFICIAL_DELAY_MS > 0) {
+				// biome-ignore lint/suspicious/noConsole: Demo logging
+				console.log(`⏱️  Simulating ${ARTIFICIAL_DELAY_MS}ms network delay for ${intent}...`)
+				await new Promise((resolve) => setTimeout(resolve, ARTIFICIAL_DELAY_MS))
+			}
+
 			const response = await graphqlRequest<{ applyDiff: any }>(APPLY_DIFF_MUTATION, { input })
 
 			return data({
