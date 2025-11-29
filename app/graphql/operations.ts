@@ -192,7 +192,6 @@ export const APPLY_DIFF = gql`
 						height
 					}
 				}
-				timestamp
 				operationType
 			}
 		}
@@ -224,7 +223,6 @@ export interface PlaceTileVariables {
 			y: number
 		}
 		expectedVersion: number
-		clientRequestId: string
 	}
 }
 
@@ -240,7 +238,6 @@ export interface ResizeTileVariables {
 			height: number
 		}
 		expectedVersion: number
-		clientRequestId: string
 	}
 }
 
@@ -254,7 +251,6 @@ export interface SwapTilesVariables {
 		targetTileId: string
 		maintainSizes: boolean
 		expectedVersion: number
-		clientRequestId: string
 	}
 }
 
@@ -269,9 +265,7 @@ export interface ApplyDiffVariables {
 			tileId: string
 			before: any // JSON type (Partial<Tile> | null)
 			after: any // JSON type (Partial<Tile> | null)
-			timestamp: number
 			operationType: string
 		}
-		clientRequestId: string
 	}
 }

@@ -87,7 +87,6 @@ interface TileDiff {
   tileId: string
   before: Partial<Tile> | null  // null = insert
   after: Partial<Tile> | null   // null = delete
-  timestamp: number
   operationType: 'PLACE_TILE' | 'RESIZE_TILE' | 'REMOVE_TILE'
 }
 ```
@@ -229,7 +228,7 @@ curl -X POST http://localhost:4000/graphql \
 curl -X POST http://localhost:4000/graphql \
   -H "Content-Type: application/json" \
   -d '{
-    "query": "mutation { applyDiff(input: { imprintId: \"board-1\", version: 0, diff: { tileId: \"A\", before: null, after: { boardId: \"board-1\", position: { x: 0, y: 0 }, size: { width: 1, height: 1 } }, timestamp: 1234567890, operationType: \"PLACE_TILE\" }, clientRequestId: \"test-1\" }) { ok latestVersion latestImprint { board { version cells { x y tile { id } } } pool { id } } } }"
+    "query": "mutation { applyDiff(input: { imprintId: \"board-1\", version: 0, diff: { tileId: \"A\", before: null, after: { boardId: \"board-1\", position: { x: 0, y: 0 }, size: { width: 1, height: 1 } }, operationType: \"PLACE_TILE\" } }) { ok latestVersion latestImprint { board { version cells { x y tile { id } } } pool { id } } } }"
   }'
 ```
 ✅ **Result:**
@@ -263,7 +262,7 @@ curl -X POST http://localhost:4000/graphql \
 curl -X POST http://localhost:4000/graphql \
   -H "Content-Type: application/json" \
   -d '{
-    "query": "mutation { applyDiff(input: { imprintId: \"board-1\", version: 0, diff: { tileId: \"B\", before: null, after: { boardId: \"board-1\", position: { x: 1, y: 0 }, size: { width: 1, height: 1 } }, timestamp: 1234567891, operationType: \"PLACE_TILE\" }, clientRequestId: \"test-2\" }) { ok latestVersion latestImprint { board { version } } } }"
+    "query": "mutation { applyDiff(input: { imprintId: \"board-1\", version: 0, diff: { tileId: \"B\", before: null, after: { boardId: \"board-1\", position: { x: 1, y: 0 }, size: { width: 1, height: 1 } }, operationType: \"PLACE_TILE\" } }) { ok latestVersion latestImprint { board { version } } } }"
   }'
 ```
 ✅ **Result:** (when board.version is already 1)
@@ -474,7 +473,6 @@ mutation PlaceTile {
     tileId: "B"
     position: { x: 1, y: 0 }
     expectedVersion: 1
-    clientRequestId: "unique-id-123"
   }) {
     success
     appliedVersion

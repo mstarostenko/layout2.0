@@ -92,7 +92,6 @@ export function invertDiff(diff: TileDiff): TileDiff {
 		...diff,
 		before: diff.after,
 		after: diff.before,
-		timestamp: Date.now(), // Update timestamp to current time
 	}
 }
 
@@ -119,7 +118,6 @@ export function createPlaceTileDiff(tile: Tile, position: Position, boardId: str
 				height: tile.size.height,
 			},
 		},
-		timestamp: Date.now(),
 		operationType: "PLACE_TILE",
 	}
 }
@@ -158,7 +156,6 @@ export function createResizeTileDiff(tile: Tile, newSize: Dimensions): TileDiff 
 				y: tile.position.y,
 			},
 		},
-		timestamp: Date.now(),
 		operationType: "RESIZE_TILE",
 	}
 }
@@ -188,7 +185,6 @@ export function createRemoveTileDiff(tile: Tile): TileDiff {
 			},
 		},
 		after: null, // null = delete operation
-		timestamp: Date.now(),
 		operationType: "REMOVE_TILE",
 	}
 }
@@ -229,7 +225,6 @@ export function createSwapTilesDiff(tile1: Tile, tile2: Tile): TileDiff[] {
 					height: tile1.size.height,
 				},
 			},
-			timestamp: Date.now(),
 			operationType: "SWAP_TILES",
 		},
 		{
@@ -254,19 +249,9 @@ export function createSwapTilesDiff(tile1: Tile, tile2: Tile): TileDiff[] {
 					height: tile2.size.height,
 				},
 			},
-			timestamp: Date.now(),
 			operationType: "SWAP_TILES",
 		},
 	]
-}
-
-/**
- * Generate a unique client request ID for idempotency
- *
- * @returns Unique request ID in format: timestamp-randomString
- */
-export function generateRequestId(): string {
-	return `${Date.now()}-${Math.random().toString(36).substring(2, 9)}`
 }
 
 /**

@@ -12,7 +12,6 @@ import {
 	createPlaceTileDiff,
 	createResizeTileDiff,
 	applyDiff,
-	generateRequestId,
 	stripTypename,
 } from "~/utils/diff"
 import { GET_IMPRINT, APPLY_DIFF } from "~/graphql/operations"
@@ -89,8 +88,6 @@ export function useBoardDiff({ boardId, onConflict }: UseBoardDiffOptions) {
 	 */
 	const executeDiff = useCallback(
 		async (diff: TileDiff) => {
-			const clientRequestId = generateRequestId()
-
 			// Apply optimistic update immediately
 			startTransition(() => {
 				addOptimisticUpdate(diff)
@@ -107,10 +104,8 @@ export function useBoardDiff({ boardId, onConflict }: UseBoardDiffOptions) {
 								tileId: diff.tileId,
 								before: stripTypename(diff.before),
 								after: stripTypename(diff.after),
-								timestamp: diff.timestamp,
 								operationType: diff.operationType,
 							},
-							clientRequestId,
 						},
 					},
 				})
@@ -202,10 +197,7 @@ export function useBoardDiff({ boardId, onConflict }: UseBoardDiffOptions) {
 			...lastDiff,
 			before: lastDiff.after,
 			after: lastDiff.before,
-			timestamp: Date.now(),
 		}
-
-		const clientRequestId = generateRequestId()
 
 		// Update local history first (optimistic)
 		historyManager.undo()
@@ -221,10 +213,8 @@ export function useBoardDiff({ boardId, onConflict }: UseBoardDiffOptions) {
 							tileId: invertedDiff.tileId,
 							before: stripTypename(invertedDiff.before),
 							after: stripTypename(invertedDiff.after),
-							timestamp: invertedDiff.timestamp,
 							operationType: invertedDiff.operationType,
 						},
-						clientRequestId,
 					},
 				},
 			})
@@ -270,7 +260,6 @@ export function useBoardDiff({ boardId, onConflict }: UseBoardDiffOptions) {
 
 		// Get the next diff from future stack
 		const nextDiff = historyManager.history.future[0]
-		const clientRequestId = generateRequestId()
 
 		// Update local history first (optimistic)
 		historyManager.redo()
@@ -286,10 +275,8 @@ export function useBoardDiff({ boardId, onConflict }: UseBoardDiffOptions) {
 							tileId: nextDiff.tileId,
 							before: stripTypename(nextDiff.before),
 							after: stripTypename(nextDiff.after),
-							timestamp: nextDiff.timestamp,
 							operationType: nextDiff.operationType,
 						},
-						clientRequestId,
 					},
 				},
 			})

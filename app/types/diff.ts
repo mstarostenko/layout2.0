@@ -12,14 +12,12 @@ export type OperationType = "PLACE_TILE" | "RESIZE_TILE" | "REMOVE_TILE" | "SWAP
  * @property tileId - ID of the tile being modified
  * @property before - State before the operation (null for insert operations)
  * @property after - State after the operation (null for delete operations)
- * @property timestamp - When the operation occurred (client time)
  * @property operationType - Type of operation performed
  */
 export interface TileDiff {
 	tileId: string
 	before: Partial<Tile> | null // null indicates insert operation
 	after: Partial<Tile> | null // null indicates delete operation
-	timestamp: number
 	operationType: OperationType
 }
 
@@ -42,13 +40,11 @@ export interface HistoryState {
  * @property boardId - ID of the board to modify
  * @property version - Expected version for optimistic concurrency control
  * @property diff - The diff to apply
- * @property clientRequestId - Unique client-side request ID for idempotency
  */
 export interface DiffMutationRequest {
 	boardId: string
 	version: number
 	diff: TileDiff
-	clientRequestId: string
 }
 
 /**

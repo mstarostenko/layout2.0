@@ -161,9 +161,9 @@ export class BoardResolver {
 
   @Mutation("applyDiff")
   applyDiff(@Args("input") input: any): DiffMutationResponse {
-    const { imprintId, version, diff, clientRequestId } = input;
+    const { imprintId, version, diff } = input;
 
-    console.log(`[${clientRequestId}] Applying diff: ${diff.operationType} on tile ${diff.tileId}`);
+    console.log(`Applying diff: ${diff.operationType} on tile ${diff.tileId}`);
 
     return this.boardStore.applyDiff(imprintId, version, diff);
   }

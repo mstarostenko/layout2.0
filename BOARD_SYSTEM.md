@@ -146,7 +146,6 @@ interface TileDiff {
   tileId: string
   before: Partial<Tile> | null  // null = insert
   after: Partial<Tile> | null   // null = delete
-  timestamp: number
   operationType: 'PLACE_TILE' | 'RESIZE_TILE' | 'REMOVE_TILE'
 }
 ```
@@ -234,7 +233,6 @@ See [BACKEND_IMPLEMENTATION.md](./BACKEND_IMPLEMENTATION.md#1-http-only-communic
   tileId: string
   before: Partial<Tile> | null  // null = tile didn't exist (insert)
   after: Partial<Tile> | null   // null = tile removed (delete)
-  timestamp: number
   operationType: 'PLACE_TILE' | 'RESIZE_TILE' | 'REMOVE_TILE'
 }
 ```
@@ -412,7 +410,6 @@ mutation ApplyDiff($input: ApplyDiffInput!) {
       tileId
       before { ... }
       after { ... }
-      timestamp
       operationType
     }
   }

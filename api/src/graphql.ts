@@ -23,7 +23,6 @@ export class PlaceTileInput {
     tileId: string;
     position: PositionInput;
     expectedVersion: number;
-    clientRequestId: string;
 }
 
 export class ResizeTileInput {
@@ -31,7 +30,6 @@ export class ResizeTileInput {
     tileId: string;
     newSize: DimensionsInput;
     expectedVersion: number;
-    clientRequestId: string;
 }
 
 export class SwapTilesInput {
@@ -40,7 +38,6 @@ export class SwapTilesInput {
     targetTileId: string;
     maintainSizes: boolean;
     expectedVersion: number;
-    clientRequestId: string;
 }
 
 export class TileDiffDataInput {
@@ -53,7 +50,6 @@ export class TileDiffInput {
     tileId: string;
     before?: Nullable<TileDiffDataInput>;
     after?: Nullable<TileDiffDataInput>;
-    timestamp: number;
     operationType: string;
 }
 
@@ -61,7 +57,6 @@ export class ApplyDiffInput {
     imprintId: string;
     version: number;
     diff: TileDiffInput;
-    clientRequestId: string;
 }
 
 export class Position {
@@ -121,7 +116,6 @@ export class TileDiff {
     tileId: string;
     before?: Nullable<TileDiffData>;
     after?: Nullable<TileDiffData>;
-    timestamp: number;
     operationType: string;
 }
 

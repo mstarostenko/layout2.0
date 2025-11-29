@@ -55,7 +55,6 @@ export interface TileDiff {
   tileId: string;
   before: Partial<Tile> | null; // null for insert operations
   after: Partial<Tile> | null;  // null for delete operations
-  timestamp: number;
   operationType: OperationType;
 }
 
