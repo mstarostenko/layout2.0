@@ -29,7 +29,6 @@
 		"postinstall": "pnpm run typegen"
 	},
 	"dependencies": {
-		"@apollo/client": "4.0.9",
 		"@apollo/server": "5.1.0",
 		"@dnd-kit/core": "6.3.1",
 		"@dnd-kit/utilities": "3.2.2",
@@ -39,6 +38,7 @@
 		"@react-router/node": "7.9.4",
 		"clsx": "2.1.1",
 		"graphql": "16.12.0",
+		"graphql-request": "7.3.5",
 		"graphql-subscriptions": "3.0.0",
 		"graphql-ws": "6.0.6",
 		"hono": "4.9.12",

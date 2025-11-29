@@ -6,10 +6,15 @@
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors } from "@dnd-kit/core"
 import type { DragEndEvent, DragStartEvent } from "@dnd-kit/core"
 import { useState } from "react"
+import { data } from "react-router"
+import { z } from "zod"
 import { Board } from "~/components/board/Board"
 import { TileExplorer } from "~/components/board/TileExplorer"
 import { TileItem } from "~/components/board/TileItem"
+import { GET_IMPRINT_QUERY, APPLY_DIFF_MUTATION } from "~/graphql/queries"
 import { useBoardDiff } from "~/hooks/useBoardDiff"
+import { graphqlRequest } from "~/server/graphql"
+import type { Imprint } from "~/types/board"
 import type { Route } from "./+types/board.$boardId"
 
 export function meta({ params }: Route.MetaArgs) {
@@ -17,6 +22,88 @@ export function meta({ params }: Route.MetaArgs) {
 		{ title: `Board ${params.boardId} | Layout` },
 		{ name: "description", content: "Collaborative tile board editor" },
 	]
+}
+
+// Loader: Fetch imprint (board + pool) server-side
+interface GetImprintResponse {
+	imprint: Imprint
+}
+
+export async function loader({ params }: Route.LoaderArgs) {
+	const { boardId } = params
+
+	try {
+		const response = await graphqlRequest<GetImprintResponse>(GET_IMPRINT_QUERY, { id: boardId })
+
+		return { imprint: response.imprint }
+	} catch (error) {
+		// biome-ignore lint/suspicious/noConsole: Server-side logging
+		console.error("Failed to load imprint:", error)
+		throw new Response("Board not found", { status: 404 })
+	}
+}
+
+// Zod schemas for runtime validation
+const PositionSchema = z.object({
+	x: z.number(),
+	y: z.number(),
+})
+
+const DimensionsSchema = z.object({
+	width: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+	height: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+})
+
+const TilePartialSchema = z.object({
+	boardId: z.string().optional().nullable(),
+	position: PositionSchema.optional().nullable(),
+	size: DimensionsSchema.optional().nullable(),
+})
+
+const TileDiffSchema = z.object({
+	tileId: z.string(),
+	before: z.union([TilePartialSchema, z.null()]),
+	after: z.union([TilePartialSchema, z.null()]),
+	operationType: z.enum(["PLACE_TILE", "RESIZE_TILE", "REMOVE_TILE", "SWAP_TILES"]),
+})
+
+const ApplyDiffInputSchema = z.object({
+	imprintId: z.string(),
+	version: z.number(),
+	diff: TileDiffSchema,
+})
+
+// Action: Handle mutations (applyDiff, undo, redo)
+export async function action({ request }: Route.ActionArgs) {
+	const formData = await request.formData()
+	const intent = formData.get("intent") as string
+
+	// All intents use applyDiff mutation (including undo/redo)
+	if (intent === "applyDiff" || intent === "undo" || intent === "redo") {
+		const inputJson = formData.get("input") as string
+		const input = ApplyDiffInputSchema.parse(JSON.parse(inputJson))
+
+		try {
+			const response = await graphqlRequest<{ applyDiff: any }>(APPLY_DIFF_MUTATION, { input })
+
+			return data({
+				ok: true,
+				...response.applyDiff,
+			})
+		} catch (error) {
+			// biome-ignore lint/suspicious/noConsole: Server-side logging
+			console.error("applyDiff mutation failed:", error)
+			return data(
+				{
+					ok: false,
+					error: error instanceof Error ? error.message : "Unknown error",
+				},
+				{ status: 400 },
+			)
+		}
+	}
+
+	return data({ error: "Invalid intent" }, { status: 400 })
 }
 
 export default function BoardPage({ params }: Route.ComponentProps) {
@@ -72,17 +159,7 @@ export default function BoardPage({ params }: Route.ComponentProps) {
 		}
 	}
 
-	if (loading) {
-		return (
-			<div className="flex h-screen items-center justify-center">
-				<div className="text-center">
-					<div className="mb-2 font-bold text-2xl">Loading Board...</div>
-					<div className="text-gray-600">Please wait</div>
-				</div>
-			</div>
-		)
-	}
-
+	// Loader handles loading state, error boundary handles errors
 	if (!board) {
 		return (
 			<div className="flex h-screen items-center justify-center">

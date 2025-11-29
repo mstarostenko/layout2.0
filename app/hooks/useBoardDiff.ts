@@ -1,25 +1,30 @@
 /**
  * Main board hook using React 19's useOptimistic for optimistic UI updates
- * Replaces the old useBoard.ts with diff-based approach
+ * Uses React Router loaders/actions for data fetching and mutations
  */
 
-import { useOptimistic, useCallback, useState, useTransition } from "react"
-import { useMutation, useQuery } from "@apollo/client/react"
-import type { Board, Tile, Position, Dimensions } from "~/types/board"
-import type { TileDiff } from "~/types/diff"
-import { useHistory } from "./useHistory"
 import {
-	createPlaceTileDiff,
-	createResizeTileDiff,
-	applyDiff,
-	stripTypename,
-} from "~/utils/diff"
-import { GET_IMPRINT, APPLY_DIFF } from "~/graphql/operations"
-import type { Imprint } from "~/types/board"
+  useOptimistic,
+  useCallback,
+  useState,
+  useTransition,
+  useEffect,
+} from "react";
+import { useFetcher, useLoaderData } from "react-router";
+import type { Board, Tile, Position, Dimensions } from "~/types/board";
+import type { TileDiff } from "~/types/diff";
+import type { loader, action } from "~/routes/board.$boardId";
+import { useHistory } from "./useHistory";
+import {
+  createPlaceTileDiff,
+  createResizeTileDiff,
+  applyDiff,
+  stripTypename,
+} from "~/utils/diff";
 
 interface UseBoardDiffOptions {
-	boardId: string
-	onConflict?: (serverBoard: Board, serverHistory: TileDiff[]) => void
+  boardId: string;
+  onConflict?: (serverBoard: Board, serverHistory: TileDiff[]) => void;
 }
 
 /**
@@ -36,298 +41,258 @@ interface UseBoardDiffOptions {
  * @returns Board state and operations
  */
 export function useBoardDiff({ boardId, onConflict }: UseBoardDiffOptions) {
-	const [isPending, startTransition] = useTransition()
-	const [conflictMessage, setConflictMessage] = useState<string | null>(null)
+  const [isPending, startTransition] = useTransition();
+  const [conflictMessage, setConflictMessage] = useState<string | null>(null);
+  const [lastDiff, setLastDiff] = useState<TileDiff | null>(null);
 
-	// Fetch imprint (board + pool in one query)
-	const {
-		data: imprintData,
-		loading,
-		error,
-	} = useQuery<{ imprint: Imprint }>(GET_IMPRINT, {
-		variables: { id: boardId },
-		fetchPolicy: "network-only",
-	})
+  // Get data from loader (server-side fetched)
+  const loaderData = useLoaderData<typeof loader>();
+  const imprint = loaderData.imprint;
 
-	// Create a default empty board for initial load
-	const defaultBoard: Board = {
-		id: boardId,
-		version: 0,
-		width: 4,
-		height: 3,
-		cells: [],
-		updatedAt: new Date().toISOString(),
-		updatedBy: "system",
-	}
+  // React Router fetcher for mutations
+  const fetcher = useFetcher<typeof action>();
 
-	// History management with undo/redo
-	const historyManager = useHistory({
-		initialBoard: imprintData?.imprint.board || defaultBoard,
-		tiles: imprintData?.imprint.pool || [],
-	})
+  // Create a default empty board for initial load
+  const defaultBoard: Board = {
+    id: boardId,
+    version: 0,
+    width: 4,
+    height: 3,
+    cells: [],
+    updatedAt: new Date().toISOString(),
+    updatedBy: "system",
+  };
 
-	// React 19's useOptimistic for immediate UI updates
-	const [optimisticBoard, addOptimisticUpdate] = useOptimistic(
-		historyManager.board,
-		(currentBoard: Board, diff: TileDiff) => {
-			try {
-				return applyDiff(currentBoard, diff, imprintData?.imprint.pool || [])
-			} catch (error) {
-				console.error("Failed to apply optimistic diff:", error)
-				return currentBoard
-			}
-		}
-	)
+  // History management with undo/redo
+  const historyManager = useHistory({
+    initialBoard: imprint?.board || defaultBoard,
+    tiles: imprint?.pool || [],
+  });
 
-	// Mutation for applying diffs
-	const [applyDiffMutation, { loading: mutationLoading }] = useMutation(APPLY_DIFF)
+  // React 19's useOptimistic for immediate UI updates
+  const [optimisticBoard, addOptimisticUpdate] = useOptimistic(
+    historyManager.board,
+    (currentBoard: Board, diff: TileDiff) => {
+      try {
+        return applyDiff(currentBoard, diff, imprint?.pool || []);
+      } catch (error) {
+        // biome-ignore lint/suspicious/noConsole: Development debugging
+        console.error("Failed to apply optimistic diff:", error);
+        return currentBoard;
+      }
+    },
+  );
 
-	/**
-	 * Execute a diff operation with optimistic update
-	 * Handles success and conflict scenarios
-	 */
-	const executeDiff = useCallback(
-		async (diff: TileDiff) => {
-			// Apply optimistic update immediately
-			startTransition(() => {
-				addOptimisticUpdate(diff)
-			})
+  /**
+   * Execute a diff operation with optimistic update
+   * Handles success and conflict scenarios
+   */
+  const executeDiff = useCallback(
+    async (diff: TileDiff) => {
+      // Track this diff for later (when response arrives)
+      setLastDiff(diff);
 
-			try {
-				// Send to server
-				const response = await applyDiffMutation({
-					variables: {
-						input: {
-							imprintId: boardId,
-							version: historyManager.board.version,
-							diff: {
-								tileId: diff.tileId,
-								before: stripTypename(diff.before),
-								after: stripTypename(diff.after),
-								operationType: diff.operationType,
-							},
-						},
-					},
-				})
+      // Apply optimistic update immediately
+      startTransition(() => {
+        addOptimisticUpdate(diff);
+      });
 
-				const result = (response.data as any)?.applyDiff as
-					| { ok: true; latestVersion: number; latestImprint: Imprint }
-					| { ok: false; latestImprint: Imprint; latestHistory: TileDiff[]; latestVersion: number }
-					| undefined
+      // Prepare FormData for action
+      const formData = new FormData();
+      formData.set("intent", "applyDiff");
+      formData.set(
+        "input",
+        JSON.stringify({
+          imprintId: boardId,
+          version: historyManager.board.version,
+          diff: {
+            tileId: diff.tileId,
+            before: stripTypename(diff.before),
+            after: stripTypename(diff.after),
+            operationType: diff.operationType,
+          },
+        }),
+      );
 
-				if (result?.ok) {
-					// Success: Sync board with server state (which already has diff applied)
-					historyManager.syncBoard(result.latestImprint.board)
-					// Add diff to history WITHOUT re-applying it to the board
-					historyManager.addDiffToHistory(diff)
-				} else {
-					// Conflict: Accept server's Imprint (board + pool)
-					const message = "Board was modified by another user. Your changes have been reverted."
-					setConflictMessage(message)
+      // Submit to React Router action
+      fetcher.submit(formData, { method: "POST" });
+    },
+    [boardId, historyManager, fetcher, addOptimisticUpdate],
+  );
 
-					if (result?.latestImprint) {
-						historyManager.resetHistory(result.latestImprint.board, result.latestHistory || [])
-						onConflict?.(result.latestImprint.board, result.latestHistory || [])
-					}
+  // Handle fetcher response when it arrives
+  useEffect(() => {
+    if (fetcher.state === "idle" && fetcher.data && lastDiff) {
+      const result = fetcher.data;
 
-					// Auto-dismiss conflict message after 5 seconds
-					setTimeout(() => setConflictMessage(null), 5000)
-				}
-			} catch (error) {
-				console.error("Failed to apply diff:", error)
-				// On error, optimistic update will automatically revert
-				setConflictMessage("Failed to apply changes. Please try again.")
-				setTimeout(() => setConflictMessage(null), 5000)
-			}
-		},
-		[boardId, historyManager, applyDiffMutation, addOptimisticUpdate, onConflict]
-	)
+      if (result.ok) {
+        // Success: Sync board with server state (which already has diff applied)
+        historyManager.syncBoard(result.latestImprint.board);
+        // Add diff to history WITHOUT re-applying it to the board
+        historyManager.addDiffToHistory(lastDiff);
+        setLastDiff(null);
+      } else {
+        // Conflict: Accept server's Imprint (board + pool)
+        const message =
+          "Board was modified by another user. Your changes have been reverted.";
+        setConflictMessage(message);
 
-	/**
-	 * Place a tile from TileExplorer onto the board
-	 */
-	const placeTile = useCallback(
-		async (tileId: string, position: Position) => {
-			const tile = imprintData?.imprint.pool.find((t) => t.id === tileId)
-			if (!tile) {
-				console.error(`Tile ${tileId} not found in pool`)
-				return
-			}
+        if (result.latestImprint) {
+          historyManager.resetHistory(
+            result.latestImprint.board,
+            result.latestHistory || [],
+          );
+          onConflict?.(result.latestImprint.board, result.latestHistory || []);
+        }
 
-			const diff = createPlaceTileDiff(tile, position, boardId)
-			await executeDiff(diff)
-		},
-		[boardId, imprintData, executeDiff]
-	)
+        // Auto-dismiss conflict message after 5 seconds
+        setTimeout(() => setConflictMessage(null), 5000);
+        setLastDiff(null);
+      }
+    }
+  }, [fetcher.state, fetcher.data, lastDiff, historyManager, onConflict]);
 
-	/**
-	 * Resize a tile at its current position
-	 */
-	const resizeTile = useCallback(
-		async (tileId: string, newSize: Dimensions) => {
-			// Find the tile from board cells (tiles are now embedded in cells)
-			const placedTile = historyManager.board.cells.find((cell) => cell.tile?.id === tileId)?.tile
+  /**
+   * Place a tile from TileExplorer onto the board
+   */
+  const placeTile = useCallback(
+    async (tileId: string, position: Position) => {
+      const tile = imprint?.pool.find((t) => t.id === tileId);
+      if (!tile) {
+        // biome-ignore lint/suspicious/noConsole: Development debugging
+        console.error(`Tile ${tileId} not found in pool`);
+        return;
+      }
 
-			if (!placedTile) {
-				console.error(`Tile ${tileId} not found on board`)
-				return
-			}
+      const diff = createPlaceTileDiff(tile, position, boardId);
+      await executeDiff(diff);
+    },
+    [boardId, imprint, executeDiff],
+  );
 
-			const diff = createResizeTileDiff(placedTile, newSize)
-			await executeDiff(diff)
-		},
-		[historyManager.board, executeDiff]
-	)
+  /**
+   * Resize a tile at its current position
+   */
+  const resizeTile = useCallback(
+    async (tileId: string, newSize: Dimensions) => {
+      // Find the tile from board cells (tiles are now embedded in cells)
+      const placedTile = historyManager.board.cells.find(
+        (cell) => cell.tile?.id === tileId,
+      )?.tile;
 
-	/**
-	 * Undo the last operation
-	 * Updates local history first, then syncs with server
-	 */
-	const undo = useCallback(async () => {
-		if (historyManager.history.past.length === 0) {
-			console.warn("Cannot undo: no operations in history")
-			return
-		}
+      if (!placedTile) {
+        console.error(`Tile ${tileId} not found on board`);
+        return;
+      }
 
-		// Get the last diff from history
-		const lastDiff = historyManager.history.past[historyManager.history.past.length - 1]
+      const diff = createResizeTileDiff(placedTile, newSize);
+      await executeDiff(diff);
+    },
+    [historyManager.board, executeDiff],
+  );
 
-		// Create inverted diff (swap before/after)
-		const invertedDiff: TileDiff = {
-			...lastDiff,
-			before: lastDiff.after,
-			after: lastDiff.before,
-		}
+  /**
+   * Undo the last operation
+   * Updates local history first, then syncs with server
+   */
+  const undo = useCallback(async () => {
+    if (historyManager.history.past.length === 0) {
+      // biome-ignore lint/suspicious/noConsole: Development debugging
+      console.warn("Cannot undo: no operations in history");
+      return;
+    }
 
-		// Update local history first (optimistic)
-		historyManager.undo()
+    // Get the last diff from history
+    const lastDiffToUndo =
+      historyManager.history.past[historyManager.history.past.length - 1];
 
-		try {
-			// Send inverted diff to server
-			const response = await applyDiffMutation({
-				variables: {
-					input: {
-						imprintId: boardId,
-						version: historyManager.board.version,
-						diff: {
-							tileId: invertedDiff.tileId,
-							before: stripTypename(invertedDiff.before),
-							after: stripTypename(invertedDiff.after),
-							operationType: invertedDiff.operationType,
-						},
-					},
-				},
-			})
+    // Create inverted diff (swap before/after)
+    const invertedDiff: TileDiff = {
+      ...lastDiffToUndo,
+      before: lastDiffToUndo.after,
+      after: lastDiffToUndo.before,
+    };
 
-			const result = (response.data as any)?.applyDiff as
-				| { ok: true; latestVersion: number; latestImprint: Imprint }
-				| { ok: false; latestImprint: Imprint; latestHistory: TileDiff[]; latestVersion: number }
-				| undefined
+    // Update local history first (optimistic)
+    historyManager.undo();
 
-			if (result?.ok) {
-				// Success: Just sync board version (history already updated)
-				historyManager.syncBoard(result.latestImprint.board)
-			} else {
-				// Conflict: Reset to server's Imprint and history
-				const message = "Board was modified by another user. Undo operation reverted."
-				setConflictMessage(message)
+    // Prepare FormData for action
+    const formData = new FormData();
+    formData.set("intent", "undo");
+    formData.set(
+      "input",
+      JSON.stringify({
+        imprintId: boardId,
+        version: historyManager.board.version,
+        diff: {
+          tileId: invertedDiff.tileId,
+          before: stripTypename(invertedDiff.before),
+          after: stripTypename(invertedDiff.after),
+          operationType: invertedDiff.operationType,
+        },
+      }),
+    );
 
-				if (result?.latestImprint) {
-					historyManager.resetHistory(result.latestImprint.board, result.latestHistory || [])
-					onConflict?.(result.latestImprint.board, result.latestHistory || [])
-				}
+    // Submit to React Router action
+    fetcher.submit(formData, { method: "POST" });
+  }, [boardId, historyManager, fetcher]);
 
-				setTimeout(() => setConflictMessage(null), 5000)
-			}
-		} catch (error) {
-			console.error("Failed to undo:", error)
-			// On error, redo locally to restore state
-			historyManager.redo()
-			setConflictMessage("Failed to undo. Please try again.")
-			setTimeout(() => setConflictMessage(null), 5000)
-		}
-	}, [boardId, historyManager, applyDiffMutation, onConflict])
+  /**
+   * Redo the last undone operation
+   * Updates local history first, then syncs with server
+   */
+  const redo = useCallback(async () => {
+    if (historyManager.history.future.length === 0) {
+      // biome-ignore lint/suspicious/noConsole: Development debugging
+      console.warn("Cannot redo: no operations to redo");
+      return;
+    }
 
-	/**
-	 * Redo the last undone operation
-	 * Updates local history first, then syncs with server
-	 */
-	const redo = useCallback(async () => {
-		if (historyManager.history.future.length === 0) {
-			console.warn("Cannot redo: no operations to redo")
-			return
-		}
+    // Get the next diff from future stack
+    const nextDiff = historyManager.history.future[0];
 
-		// Get the next diff from future stack
-		const nextDiff = historyManager.history.future[0]
+    // Update local history first (optimistic)
+    historyManager.redo();
 
-		// Update local history first (optimistic)
-		historyManager.redo()
+    // Prepare FormData for action
+    const formData = new FormData();
+    formData.set("intent", "redo");
+    formData.set(
+      "input",
+      JSON.stringify({
+        imprintId: boardId,
+        version: historyManager.board.version,
+        diff: {
+          tileId: nextDiff.tileId,
+          before: stripTypename(nextDiff.before),
+          after: stripTypename(nextDiff.after),
+          operationType: nextDiff.operationType,
+        },
+      }),
+    );
 
-		try {
-			// Send the diff to server
-			const response = await applyDiffMutation({
-				variables: {
-					input: {
-						imprintId: boardId,
-						version: historyManager.board.version,
-						diff: {
-							tileId: nextDiff.tileId,
-							before: stripTypename(nextDiff.before),
-							after: stripTypename(nextDiff.after),
-							operationType: nextDiff.operationType,
-						},
-					},
-				},
-			})
+    // Submit to React Router action
+    fetcher.submit(formData, { method: "POST" });
+  }, [boardId, historyManager, fetcher]);
 
-			const result = (response.data as any)?.applyDiff as
-				| { ok: true; latestVersion: number; latestImprint: Imprint }
-				| { ok: false; latestImprint: Imprint; latestHistory: TileDiff[]; latestVersion: number }
-				| undefined
+  return {
+    // State
+    board: optimisticBoard,
+    serverBoard: historyManager.board,
+    pool: imprint?.pool || [],
+    loading: false, // Loader handles loading state
+    error: null, // Error boundary handles errors
+    isPending: isPending || fetcher.state !== "idle",
+    conflictMessage,
 
-			if (result?.ok) {
-				// Success: Just sync board version (history already updated)
-				historyManager.syncBoard(result.latestImprint.board)
-			} else {
-				// Conflict: Reset to server's Imprint and history
-				const message = "Board was modified by another user. Redo operation reverted."
-				setConflictMessage(message)
+    // Operations
+    placeTile,
+    resizeTile,
 
-				if (result?.latestImprint) {
-					historyManager.resetHistory(result.latestImprint.board, result.latestHistory || [])
-					onConflict?.(result.latestImprint.board, result.latestHistory || [])
-				}
-
-				setTimeout(() => setConflictMessage(null), 5000)
-			}
-		} catch (error) {
-			console.error("Failed to redo:", error)
-			// On error, undo locally to restore state
-			historyManager.undo()
-			setConflictMessage("Failed to redo. Please try again.")
-			setTimeout(() => setConflictMessage(null), 5000)
-		}
-	}, [boardId, historyManager, applyDiffMutation, onConflict])
-
-	return {
-		// State
-		board: optimisticBoard,
-		serverBoard: historyManager.board,
-		pool: imprintData?.imprint.pool || [],
-		loading,
-		error,
-		isPending: isPending || mutationLoading,
-		conflictMessage,
-
-		// Operations
-		placeTile,
-		resizeTile,
-
-		// Undo/Redo
-		undo,
-		redo,
-		canUndo: historyManager.canUndo,
-		canRedo: historyManager.canRedo,
-	}
+    // Undo/Redo
+    undo,
+    redo,
+    canUndo: historyManager.canUndo,
+    canRedo: historyManager.canRedo,
+  };
 }
