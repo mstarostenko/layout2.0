@@ -13,6 +13,7 @@ import {
 	createResizeTileDiff,
 	applyDiff,
 	generateRequestId,
+	stripTypename,
 } from "~/utils/diff"
 import { GET_IMPRINT, APPLY_DIFF } from "~/graphql/operations"
 import type { Imprint } from "~/types/board"
@@ -104,8 +105,8 @@ export function useBoardDiff({ boardId, onConflict }: UseBoardDiffOptions) {
 							version: historyManager.board.version,
 							diff: {
 								tileId: diff.tileId,
-								before: diff.before,
-								after: diff.after,
+								before: stripTypename(diff.before),
+								after: stripTypename(diff.after),
 								timestamp: diff.timestamp,
 								operationType: diff.operationType,
 							},
@@ -120,9 +121,10 @@ export function useBoardDiff({ boardId, onConflict }: UseBoardDiffOptions) {
 					| undefined
 
 				if (result?.ok) {
-					// Success: Add diff to history and sync board
-					historyManager.addDiff(diff)
+					// Success: Sync board with server state (which already has diff applied)
 					historyManager.syncBoard(result.latestImprint.board)
+					// Add diff to history WITHOUT re-applying it to the board
+					historyManager.addDiffToHistory(diff)
 				} else {
 					// Conflict: Accept server's Imprint (board + pool)
 					const message = "Board was modified by another user. Your changes have been reverted."
@@ -217,8 +219,8 @@ export function useBoardDiff({ boardId, onConflict }: UseBoardDiffOptions) {
 						version: historyManager.board.version,
 						diff: {
 							tileId: invertedDiff.tileId,
-							before: invertedDiff.before,
-							after: invertedDiff.after,
+							before: stripTypename(invertedDiff.before),
+							after: stripTypename(invertedDiff.after),
 							timestamp: invertedDiff.timestamp,
 							operationType: invertedDiff.operationType,
 						},
@@ -282,8 +284,8 @@ export function useBoardDiff({ boardId, onConflict }: UseBoardDiffOptions) {
 						version: historyManager.board.version,
 						diff: {
 							tileId: nextDiff.tileId,
-							before: nextDiff.before,
-							after: nextDiff.after,
+							before: stripTypename(nextDiff.before),
+							after: stripTypename(nextDiff.after),
 							timestamp: nextDiff.timestamp,
 							operationType: nextDiff.operationType,
 						},

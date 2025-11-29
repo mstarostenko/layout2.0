@@ -268,3 +268,32 @@ export function createSwapTilesDiff(tile1: Tile, tile2: Tile): TileDiff[] {
 export function generateRequestId(): string {
 	return `${Date.now()}-${Math.random().toString(36).substring(2, 9)}`
 }
+
+/**
+ * Strip __typename fields from an object (added by Apollo Client)
+ * GraphQL Input types don't accept __typename, so we must remove it before sending
+ *
+ * @param obj - Object that may contain __typename fields
+ * @returns Clean object without __typename fields
+ */
+export function stripTypename<T>(obj: T): T {
+	if (obj === null || obj === undefined) {
+		return obj
+	}
+
+	if (Array.isArray(obj)) {
+		return obj.map((item) => stripTypename(item)) as T
+	}
+
+	if (typeof obj === "object") {
+		const cleaned: Record<string, unknown> = {}
+		for (const key in obj) {
+			if (key !== "__typename") {
+				cleaned[key] = stripTypename((obj as Record<string, unknown>)[key])
+			}
+		}
+		return cleaned as T
+	}
+
+	return obj
+}

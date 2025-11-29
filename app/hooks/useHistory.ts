@@ -151,12 +151,36 @@ export function useHistory({ initialBoard, tiles }: UseHistoryOptions) {
 		}))
 	}, [])
 
+	/**
+	 * Add a diff to history WITHOUT applying it to the board
+	 * Used when the server has already applied the diff
+	 *
+	 * @param diff - Diff to add to history
+	 */
+	const addDiffToHistory = useCallback((diff: TileDiff) => {
+		setHistory((prev) => {
+			let newPast = [...prev.past, diff]
+
+			// Enforce history size limit
+			if (newPast.length > MAX_HISTORY_SIZE) {
+				newPast = newPast.slice(newPast.length - MAX_HISTORY_SIZE)
+			}
+
+			return {
+				...prev,
+				past: newPast,
+				future: [], // Clear redo stack on new operation
+			}
+		})
+	}, [])
+
 	return {
 		history,
 		board: history.present,
 		canUndo: history.past.length > 0,
 		canRedo: history.future.length > 0,
 		addDiff,
+		addDiffToHistory,
 		undo,
 		redo,
 		resetHistory,

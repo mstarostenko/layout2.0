@@ -198,7 +198,7 @@ export function updateBoardCellsAfterPlacement(board: Board, tile: Tile): Board 
 	return {
 		...board,
 		cells: newCells,
-		version: board.version + 1,
+		// NOTE: Version is managed by server only, not incremented on client
 		updatedAt: new Date().toISOString(),
 	}
 }
@@ -217,7 +217,7 @@ export function updateBoardCellsAfterRemoval(board: Board, tileId: string): Boar
 	return {
 		...board,
 		cells: newCells,
-		version: board.version + 1,
+		// NOTE: Version is managed by server only, not incremented on client
 		updatedAt: new Date().toISOString(),
 	}
 }

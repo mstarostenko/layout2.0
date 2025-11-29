@@ -152,7 +152,7 @@ export class BoardStore {
     return {
       ...board,
       cells: updatedCells,
-      version: board.version + 1,
+      // NOTE: Version is already incremented in applyDiffToBoard, don't increment again
     };
   }
 
@@ -170,6 +170,7 @@ export class BoardStore {
     return {
       ...board,
       cells: updatedCells,
+      // NOTE: Version is already incremented in applyDiffToBoard, don't increment here
     };
   }
 
@@ -302,6 +303,8 @@ export class BoardStore {
       throw new Error(`Board ${boardId} not found`);
     }
 
+    console.log(`[applyDiff] Board ${boardId} - Current version: ${current.board.version}, Expected: ${expectedVersion}`);
+
     // Version conflict check (optimistic concurrency control)
     if (current.board.version !== expectedVersion) {
       return {
@@ -314,6 +317,7 @@ export class BoardStore {
 
     // Apply the diff to the board
     const newBoard = this.applyDiffToBoard(current.board, diff);
+    console.log(`[applyDiff] After applyDiffToBoard - New version: ${newBoard.version}`);
 
     // CRITICAL FIX: Update the tile object itself
     this.updateTileFromDiff(boardId, diff);
@@ -340,7 +344,9 @@ export class BoardStore {
    * Handles insert, delete, and update operations
    */
   private applyDiffToBoard(board: Board, diff: TileDiff): Board {
+    console.log(`[applyDiffToBoard] Input board version: ${board.version}`);
     const newBoard = { ...board, version: board.version + 1, updatedAt: new Date().toISOString() };
+    console.log(`[applyDiffToBoard] Output board version: ${newBoard.version}`);
 
     // Handle delete operation (after = null)
     if (diff.after === null) {
