@@ -55,21 +55,23 @@ export default function SimpleBoardPage({ params }: Route.ComponentProps) {
     getTodos().then(setTodos);
   }, []);
 
-  function addNewTodo() {
+  async function addNewTodo(formData) {
+    const newTodo = formData.get("text");
     // biome-ignore lint/suspicious/noConsole: Demo logging
     console.log("addNewTodo(): Adding todo:", newTodo);
-    startTransition(async () => {
-      setOptimisticTodos(newTodo);
+    setOptimisticTodos(newTodo);
+    try {
       await addTodo(newTodo);
       setTodos(await getTodos());
-      setNewTodo("");
-    });
+    } catch (error) {
+      console.error(error);
+    }
   }
 
   // Determine which todos are pending (in optimisticTodos but not in todos)
   const serverTodoIds = new Set(todos.map((t) => t.id));
   const pendingTodoIds = new Set(
-    optimisticTodos.filter((t) => !serverTodoIds.has(t.id)).map((t) => t.id)
+    optimisticTodos.filter((t) => !serverTodoIds.has(t.id)).map((t) => t.id),
   );
 
   // biome-ignore lint/suspicious/noConsole: Demo logging
@@ -104,7 +106,13 @@ export default function SimpleBoardPage({ params }: Route.ComponentProps) {
             >
               {todo.text}
               {isPendingTodo && (
-                <span style={{ marginLeft: "8px", fontSize: "12px", color: "#856404" }}>
+                <span
+                  style={{
+                    marginLeft: "8px",
+                    fontSize: "12px",
+                    color: "#856404",
+                  }}
+                >
                   (saving...)
                 </span>
               )}
@@ -114,26 +122,20 @@ export default function SimpleBoardPage({ params }: Route.ComponentProps) {
       </ul>
 
       <div style={{ display: "flex", gap: "8px", marginBottom: "20px" }}>
-        <input
-          type="text"
-          value={newTodo}
-          onChange={(e) => setNewTodo(e.target.value)}
-          onKeyUp={(e) => {
-            if (e.key === "Enter" && newTodo.trim()) {
-              // biome-ignore lint/suspicious/noConsole: Demo logging
-              console.log("Adding todo:", newTodo);
-              addNewTodo();
-            }
-          }}
-          placeholder="Enter a new todo and press Enter..."
-          style={{
-            flex: 1,
-            padding: "8px 12px",
-            border: "1px solid #ddd",
-            borderRadius: "4px",
-            fontSize: "14px",
-          }}
-        />
+        <form action={addNewTodo}>
+          <input
+            type="text"
+            name="text"
+            placeholder="Enter a new todo and press Enter..."
+            style={{
+              flex: 1,
+              padding: "8px 12px",
+              border: "1px solid #ddd",
+              borderRadius: "4px",
+              fontSize: "14px",
+            }}
+          />
+        </form>
       </div>
 
       <div
