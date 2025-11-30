@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { v4 as uuid } from "uuid";
-import { Route } from "./+types/remixboard.$boardId";
+import { Route } from "./+types/use-opt-server-action.todo";
 import {
   ActionFunctionArgs,
   redirect,
@@ -49,9 +49,33 @@ export async function action({ request }: ActionFunctionArgs) {
    CLIENT SIDE: COMPONENT
 ---------------------------------------------------- */
 
+// Компонент для каждой оптимистичной задачи с собственным fetcher
+function OptimisticTask({ task }: { task: { id: string; title: string } }) {
+  const fetcher = useFetcher();
+
+  useEffect(() => {
+    // Отправляем запрос при монтировании
+    const formData = new FormData();
+    formData.append("title", task.title);
+
+    fetcher.submit(formData, {
+      method: "post",
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return (
+    <li key={task.id}>
+      {task.title}
+      <span style={{ marginLeft: 8, opacity: 0.5 }}>
+        {fetcher.state === "submitting" ? "(sending...)" : "(loading...)"}
+      </span>
+    </li>
+  );
+}
+
 export default function TasksPage() {
   const { tasks } = useLoaderData<typeof loader>();
-  const fetcher = useFetcher();
 
   const [title, setTitle] = useState("");
   // Локальное состояние для оптимистичных задач
@@ -59,15 +83,14 @@ export default function TasksPage() {
     Array<{ id: string; title: string }>
   >([]);
 
-  // Синхронизируем с загруженными данными
+  // Автоматически удаляем оптимистичные задачи, которые уже есть в реальном списке
   useEffect(() => {
-    if (fetcher.state === "idle") {
-      setOptimisticTasks([]);
-    }
-  }, [fetcher.state]);
-
-  // Комбинируем реальные задачи с оптимистичными
-  const displayedTasks = [...tasks, ...optimisticTasks];
+    setOptimisticTasks((prev) =>
+      prev.filter((optimistic) =>
+        !tasks.some((realTask) => realTask.title === optimistic.title)
+      )
+    );
+  }, [tasks]);
 
   function handleAddTask() {
     if (!title.trim()) return;
@@ -79,14 +102,6 @@ export default function TasksPage() {
 
     // Мгновенно добавляем задачу в UI
     setOptimisticTasks((prev) => [...prev, optimisticTask]);
-
-    const formData = new FormData();
-    formData.append("title", title.trim());
-
-    fetcher.submit(formData, {
-      method: "post",
-    });
-
     setTitle("");
   }
 
@@ -95,13 +110,13 @@ export default function TasksPage() {
       <h1>Tasks</h1>
 
       <ul>
-        {displayedTasks.map((task) => (
-          <li key={task.id}>
-            {task.title}
-            {task.id.startsWith("temp-") && (
-              <span style={{ marginLeft: 8, opacity: 0.5 }}>(pending...)</span>
-            )}
-          </li>
+        {/* Реальные задачи */}
+        {tasks.map((task) => (
+          <li key={task.id}>{task.title}</li>
+        ))}
+        {/* Оптимистичные задачи с собственными fetchers */}
+        {optimisticTasks.map((task) => (
+          <OptimisticTask key={task.id} task={task} />
         ))}
       </ul>
 
