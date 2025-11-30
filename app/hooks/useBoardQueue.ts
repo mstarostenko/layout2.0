@@ -4,7 +4,7 @@
  * Processes operations one at a time to prevent race conditions
  */
 
-import React, { useEffect, useState, useTransition } from "react"
+import React, { useEffect, useState, useTransition, useRef } from "react"
 import { useLoaderData } from "react-router"
 import type { Board, Dimensions, Imprint, Position, Tile } from "~/types/board"
 import type { TileDiff } from "~/types/diff"
@@ -170,6 +170,12 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 		tiles: allTiles,
 	})
 
+	// Keep a ref to the latest historyManager to avoid stale closures in async operations
+	const historyManagerRef = useRef(historyManager)
+	useEffect(() => {
+		historyManagerRef.current = historyManager
+	})
+
 	/* ========================================================================
 	   QUEUE PROCESSOR
 	======================================================================== */
@@ -203,6 +209,13 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 	const processOperation = async (operation: QueuedOperation) => {
 		setIsProcessing(true)
 
+		// Mark operation as PROCESSING in queue
+		setQueue((prev) =>
+			prev.map((op) =>
+				op.id === operation.id ? { ...op, status: "PROCESSING" as const } : op
+			)
+		)
+
 		// biome-ignore lint/suspicious/noConsole: Debug logging
 		console.log("🔧 Processing operation:", operation.diff.operationType, operation.diff.tileId, "with version:", imprint.board.version)
 
@@ -235,25 +248,34 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 			// SUCCESS PATH
 			if (response.applyDiff.ok) {
 				// biome-ignore lint/suspicious/noConsole: Debug logging
-				console.log("✅ Operation succeeded, new version:", response.applyDiff.latestImprint.board.version)
+				console.log("✅ Operation succeeded, new version:", response.applyDiff.latestImprint.board.version, "source:", operation.source)
 
-				// Update server state with new version
-				setImprint(response.applyDiff.latestImprint)
+				// Check if operation is still in queue (might have been cancelled by user)
+				setQueue((prev) => {
+					const stillInQueue = prev.some((op) => op.id === operation.id)
 
-				// Sync history (without re-applying to board)
-				historyManager.syncBoard(response.applyDiff.latestImprint.board)
+					if (!stillInQueue) {
+						// Operation was cancelled while in flight, ignore the response
+						// biome-ignore lint/suspicious/noConsole: Debug logging
+						console.log("⏹️  Operation was cancelled, ignoring server response")
+						setIsProcessing(false)
+						return prev
+					}
 
-				// Only add to history if it's a user operation (not undo/redo)
-				// Undo/redo already update history optimistically in their functions
-				if (operation.source === "USER") {
-					historyManager.addDiffToHistory(operation.diff)
-				}
+					// Operation still in queue, apply the response
+					// Update server state with new version
+					// This will trigger useEffect in useHistory to update present board
+					setImprint(response.applyDiff.latestImprint)
 
-				// Remove from queue
-				setQueue((prev) => prev.filter((op) => op.id !== operation.id))
+					// History was already updated when operation was enqueued
+					// No need to add to history again here
 
-				// Allow next operation
-				setIsProcessing(false)
+					// Allow next operation
+					setIsProcessing(false)
+
+					// Remove from queue
+					return prev.filter((op) => op.id !== operation.id)
+				})
 			} else {
 				// CONFLICT/FAILURE PATH (ok: false)
 				// biome-ignore lint/suspicious/noConsole: Debug logging
@@ -320,8 +342,8 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 		// Reset to server state
 		setImprint(latestImprint)
 
-		// Reset history
-		historyManager.resetHistory(latestImprint.board, latestHistory)
+		// Reset history (use ref to get latest historyManager)
+		historyManagerRef.current.resetHistory(latestImprint.board, latestHistory)
 
 		// Show conflict message
 		setConflictMessage(
@@ -353,6 +375,14 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 	const enqueueOperation = (diff: TileDiff, source: "USER" | "UNDO" | "REDO" = "USER") => {
 		// biome-ignore lint/suspicious/noConsole: Debug logging
 		console.log("📥 Enqueuing operation:", diff.operationType, diff.tileId, "source:", source)
+
+		// Add USER operations to history immediately (optimistic history)
+		// This allows undo/redo to work even while operation is still processing
+		if (source === "USER") {
+			historyManagerRef.current.addDiffToHistory(diff)
+			// biome-ignore lint/suspicious/noConsole: Debug logging
+			console.log("📝 Added to history immediately, past.length:", historyManagerRef.current.history.past.length)
+		}
 
 		const operation: QueuedOperation = {
 			id: crypto.randomUUID(),
@@ -416,31 +446,39 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 
 	/**
 	 * Undo the last operation
-	 * Undo operations go through the queue like any other operation
-	 * They will be processed sequentially with proper conflict resolution
+	 *
+	 * Takes the most recent operation from history, shifts it to future (undo),
+	 * and enqueues the inverse operation to send to server.
 	 */
 	const undo = () => {
-		if (historyManager.history.past.length === 0) {
+		const currentHistory = historyManagerRef.current
+
+		if (currentHistory.history.past.length === 0) {
+			// Nothing to undo
+			// biome-ignore lint/suspicious/noConsole: Debug logging
+			console.log("⏸️  Nothing to undo")
 			return
 		}
 
-		const lastDiff =
-			historyManager.history.past[historyManager.history.past.length - 1]
+		// Get the last operation from history
+		const diffToUndo = currentHistory.history.past[currentHistory.history.past.length - 1]
 
 		// biome-ignore lint/suspicious/noConsole: Debug logging
-		console.log("⏮️  Undoing:", lastDiff.operationType, lastDiff.tileId)
+		console.log("⏮️  Undoing operation from history:", diffToUndo.operationType, diffToUndo.tileId)
 
 		// Invert the diff (swap before and after)
 		const invertedDiff: TileDiff = {
-			...lastDiff,
-			before: lastDiff.after,
-			after: lastDiff.before,
+			...diffToUndo,
+			before: diffToUndo.after,
+			after: diffToUndo.before,
 		}
 
-		// Update local history first (optimistic)
-		historyManager.undo()
+		// Update history immediately (shift past -> future)
+		// This is reflected in UI immediately
+		currentHistory.undo()
 
-		// Enqueue the inverted operation as UNDO (won't be added to history again)
+		// Enqueue the inverted operation as UNDO to send to server
+		// (won't be added to history again because source !== "USER")
 		enqueueOperation(invertedDiff, "UNDO")
 	}
 
@@ -450,17 +488,18 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 	 * They will be processed sequentially with proper conflict resolution
 	 */
 	const redo = () => {
-		if (historyManager.history.future.length === 0) {
+		const currentHistory = historyManagerRef.current
+		if (currentHistory.history.future.length === 0) {
 			return
 		}
 
-		const nextDiff = historyManager.history.future[0]
+		const nextDiff = currentHistory.history.future[0]
 
 		// biome-ignore lint/suspicious/noConsole: Debug logging
 		console.log("⏭️  Redoing:", nextDiff.operationType, nextDiff.tileId)
 
 		// Update local history first (optimistic)
-		historyManager.redo()
+		currentHistory.redo()
 
 		// Enqueue the operation as REDO (won't be added to history again)
 		enqueueOperation(nextDiff, "REDO")
@@ -476,6 +515,13 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 	).length
 
 	const hasQueuedOperations = queueLength > 0
+
+	// USER operations are added to history immediately when enqueued
+	// So we can check history directly for undo availability
+	const canUndo = historyManager.canUndo
+
+	// biome-ignore lint/suspicious/noConsole: Debug logging
+	console.log("🎯 useBoardQueue render - canUndo:", canUndo, "history.past.length:", historyManager.history.past.length, "queueLength:", queueLength)
 
 	return {
 		// State (optimistic)
@@ -501,7 +547,7 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 		// History (undo/redo go through queue naturally)
 		undo,
 		redo,
-		canUndo: historyManager.canUndo,
+		canUndo,
 		canRedo: historyManager.canRedo,
 	}
 }
