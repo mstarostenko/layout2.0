@@ -32,6 +32,7 @@ interface QueuedOperation {
 	diff: TileDiff // The actual operation
 	status: "PENDING" | "PROCESSING" | "SUCCESS" | "FAILED"
 	createdAt: number // Timestamp for debugging
+	source: "USER" | "UNDO" | "REDO" // Source of operation (for history management)
 }
 
 /**
@@ -56,28 +57,34 @@ interface UseBoardQueueOptions {
  */
 function applyDiffToImprint(imprint: Imprint, diff: TileDiff): Imprint {
 	// biome-ignore lint/suspicious/noConsole: Debug logging
-	console.log("🔄 Applying optimistic diff:", diff.operationType, diff.tileId)
+	console.log("🔄 Applying optimistic diff:", diff.operationType, diff.tileId, "before:", diff.before?.boardId, "after:", diff.after?.boardId)
 
-	// Apply diff to board
-	const newBoard = applyDiff(imprint.board, diff, imprint.pool)
-
-	// Update pool based on operation type
+	// Update pool based on before/after state (same logic as applyDiff)
+	// The operationType field is descriptive, but before/after null values determine behavior
 	let newPool = imprint.pool
 
-	if (diff.operationType === "PLACE_TILE" && diff.after?.boardId) {
-		// Remove tile from pool when placing
+	if (diff.after === null) {
+		// Delete operation: tile removed from board, add back to pool
+		// Get tile info from diff.before (has all the data)
+		const tile: Tile = {
+			id: diff.tileId,
+			boardId: null,
+			position: null,
+			size: diff.before?.size as any,
+		}
+		newPool = [...imprint.pool, tile]
+		// biome-ignore lint/suspicious/noConsole: Debug logging
+		console.log("✅ Added tile back to pool (after=null), new pool size:", newPool.length)
+	} else if (diff.before === null) {
+		// Insert operation: tile added to board, remove from pool
 		newPool = imprint.pool.filter((t) => t.id !== diff.tileId)
 		// biome-ignore lint/suspicious/noConsole: Debug logging
-		console.log("✅ Removed tile from pool, new pool size:", newPool.length)
-	} else if (diff.operationType === "REMOVE_TILE" && diff.before?.boardId) {
-		// Add tile back to pool when removing
-		const tile = imprint.board.cells.find((c) => c.tile?.id === diff.tileId)?.tile
-		if (tile) {
-			// Return tile to pool with null board assignment
-			newPool = [...imprint.pool, { ...tile, boardId: null, position: null }]
-		}
+		console.log("✅ Removed tile from pool (before=null), new pool size:", newPool.length)
 	}
-	// RESIZE_TILE and SWAP_TILES don't affect pool
+	// Update operations (resize/move) don't affect pool
+
+	// Apply diff to board (use newPool for lookups)
+	const newBoard = applyDiff(imprint.board, diff, newPool)
 
 	const result = {
 		...imprint,
@@ -86,7 +93,7 @@ function applyDiffToImprint(imprint: Imprint, diff: TileDiff): Imprint {
 	}
 
 	// biome-ignore lint/suspicious/noConsole: Debug logging
-	console.log("✅ Optimistic update complete, board cells:", newBoard.cells.filter(c => c.tile).length)
+	console.log("✅ Optimistic update complete, board cells:", newBoard.cells.filter(c => c.tile).length, "pool:", newPool.length)
 
 	return result
 }
@@ -235,7 +242,12 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 
 				// Sync history (without re-applying to board)
 				historyManager.syncBoard(response.applyDiff.latestImprint.board)
-				historyManager.addDiffToHistory(operation.diff)
+
+				// Only add to history if it's a user operation (not undo/redo)
+				// Undo/redo already update history optimistically in their functions
+				if (operation.source === "USER") {
+					historyManager.addDiffToHistory(operation.diff)
+				}
 
 				// Remove from queue
 				setQueue((prev) => prev.filter((op) => op.id !== operation.id))
@@ -336,16 +348,18 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 	 * Optimistic state is computed automatically from queue in useMemo
 	 *
 	 * @param diff - Diff to enqueue
+	 * @param source - Source of operation (USER, UNDO, or REDO)
 	 */
-	const enqueueOperation = (diff: TileDiff) => {
+	const enqueueOperation = (diff: TileDiff, source: "USER" | "UNDO" | "REDO" = "USER") => {
 		// biome-ignore lint/suspicious/noConsole: Debug logging
-		console.log("📥 Enqueuing operation:", diff.operationType, diff.tileId)
+		console.log("📥 Enqueuing operation:", diff.operationType, diff.tileId, "source:", source)
 
 		const operation: QueuedOperation = {
 			id: crypto.randomUUID(),
 			diff,
 			status: "PENDING",
 			createdAt: Date.now(),
+			source,
 		}
 
 		// Add to queue - this will trigger useMemo to recompute optimistic state
@@ -402,7 +416,8 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 
 	/**
 	 * Undo the last operation
-	 * Undo operations go through the queue like any other
+	 * Undo operations go through the queue like any other operation
+	 * They will be processed sequentially with proper conflict resolution
 	 */
 	const undo = () => {
 		if (historyManager.history.past.length === 0) {
@@ -412,7 +427,10 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 		const lastDiff =
 			historyManager.history.past[historyManager.history.past.length - 1]
 
-		// Invert the diff
+		// biome-ignore lint/suspicious/noConsole: Debug logging
+		console.log("⏮️  Undoing:", lastDiff.operationType, lastDiff.tileId)
+
+		// Invert the diff (swap before and after)
 		const invertedDiff: TileDiff = {
 			...lastDiff,
 			before: lastDiff.after,
@@ -422,13 +440,14 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 		// Update local history first (optimistic)
 		historyManager.undo()
 
-		// Enqueue the inverted operation
-		enqueueOperation(invertedDiff)
+		// Enqueue the inverted operation as UNDO (won't be added to history again)
+		enqueueOperation(invertedDiff, "UNDO")
 	}
 
 	/**
 	 * Redo the last undone operation
-	 * Redo operations go through the queue like any other
+	 * Redo operations go through the queue like any other operation
+	 * They will be processed sequentially with proper conflict resolution
 	 */
 	const redo = () => {
 		if (historyManager.history.future.length === 0) {
@@ -437,11 +456,14 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 
 		const nextDiff = historyManager.history.future[0]
 
+		// biome-ignore lint/suspicious/noConsole: Debug logging
+		console.log("⏭️  Redoing:", nextDiff.operationType, nextDiff.tileId)
+
 		// Update local history first (optimistic)
 		historyManager.redo()
 
-		// Enqueue the operation
-		enqueueOperation(nextDiff)
+		// Enqueue the operation as REDO (won't be added to history again)
+		enqueueOperation(nextDiff, "REDO")
 	}
 
 	/* ========================================================================
@@ -452,6 +474,8 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 	const queueLength = queue.filter(
 		(op) => op.status === "PENDING" || op.status === "PROCESSING",
 	).length
+
+	const hasQueuedOperations = queueLength > 0
 
 	return {
 		// State (optimistic)
@@ -464,7 +488,7 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 
 		// Queue info
 		queueLength,
-		hasQueuedOperations: queueLength > 0,
+		hasQueuedOperations,
 
 		// Status
 		isPending,
@@ -474,7 +498,7 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 		placeTile,
 		resizeTile,
 
-		// History
+		// History (undo/redo go through queue naturally)
 		undo,
 		redo,
 		canUndo: historyManager.canUndo,
