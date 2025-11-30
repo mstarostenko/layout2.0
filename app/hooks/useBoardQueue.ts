@@ -196,6 +196,9 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 	const processOperation = async (operation: QueuedOperation) => {
 		setIsProcessing(true)
 
+		// biome-ignore lint/suspicious/noConsole: Debug logging
+		console.log("🔧 Processing operation:", operation.diff.operationType, operation.diff.tileId, "with version:", imprint.board.version)
+
 		try {
 			// Artificial delay for testing (keep for demo purposes)
 			const ARTIFICIAL_DELAY_MS = 2000
@@ -219,8 +222,14 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 				},
 			})
 
+			// biome-ignore lint/suspicious/noConsole: Debug logging
+			console.log("📡 Server response:", response.applyDiff.ok ? "SUCCESS" : "CONFLICT/FAILURE", response.applyDiff)
+
 			// SUCCESS PATH
 			if (response.applyDiff.ok) {
+				// biome-ignore lint/suspicious/noConsole: Debug logging
+				console.log("✅ Operation succeeded, new version:", response.applyDiff.latestImprint.board.version)
+
 				// Update server state with new version
 				setImprint(response.applyDiff.latestImprint)
 
@@ -233,15 +242,47 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 
 				// Allow next operation
 				setIsProcessing(false)
+			} else {
+				// CONFLICT/FAILURE PATH (ok: false)
+				// biome-ignore lint/suspicious/noConsole: Debug logging
+				console.log("⚠️ Operation failed (ok: false), checking for latestImprint...")
+
+				// Check if server provided latestImprint (conflict case)
+				if (response.applyDiff.latestImprint) {
+					// biome-ignore lint/suspicious/noConsole: Debug logging
+					console.log("🔄 Conflict detected, resetting to server state")
+
+					handleConflict({
+						latestImprint: response.applyDiff.latestImprint,
+						latestHistory: response.applyDiff.latestHistory || []
+					})
+				} else {
+					// Other failure without latestImprint
+					// biome-ignore lint/suspicious/noConsole: Development debugging
+					console.error("❌ Operation failed without latestImprint:", response.applyDiff)
+
+					// Clear queue and allow retry
+					setQueue([])
+					setIsProcessing(false)
+				}
 			}
 		} catch (error: any) {
-			// CONFLICT PATH
+			// EXCEPTION PATH (network error, GraphQL error, etc)
+			// biome-ignore lint/suspicious/noConsole: Development debugging
+			console.error("💥 Exception during operation:", error)
+
+			// Check if error contains conflict info
 			if (error.response?.errors?.[0]?.extensions?.latestImprint) {
+				// biome-ignore lint/suspicious/noConsole: Debug logging
+				console.log("🔄 Conflict in exception, resetting to server state")
+
 				handleConflict(error.response.errors[0].extensions)
 			} else {
-				// Other errors
+				// Other errors - clear queue and reset
 				// biome-ignore lint/suspicious/noConsole: Development debugging
-				console.error("Failed to apply diff:", error)
+				console.error("❌ Unhandled error, clearing queue")
+
+				setQueue([])
 				setIsProcessing(false)
 			}
 		}
