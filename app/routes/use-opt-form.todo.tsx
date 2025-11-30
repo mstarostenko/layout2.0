@@ -4,20 +4,7 @@
  */
 
 import { useEffect, useOptimistic, useState, useTransition } from "react";
-import type { Route } from "./+types/board.$boardId";
-
-// Action: Handle mutations (applyDiff, undo, redo)
-// export async function action({ request }: Route.ActionArgs) {
-//   const formData = await request.formData();
-//   const intent = formData.get("intent") as string;
-
-//   // All intents use applyDiff mutation (including undo/redo)
-//   if (intent === "applyDiff" || intent === "undo" || intent === "redo") {
-//     console.log("catched it!");
-//   }
-
-//   return data({ error: "Invalid intent" }, { status: 400 });
-// }
+import { Route } from "./+types/use-opt-form.todo";
 
 async function getTodos() {
   const response = await fetch("http://localhost:8090/api/todos");
@@ -25,7 +12,6 @@ async function getTodos() {
 }
 
 async function addTodo(text) {
-  console.log("pseudoserver", text);
   const response = await fetch("http://localhost:8090/api/todos", {
     method: "POST",
     headers: {

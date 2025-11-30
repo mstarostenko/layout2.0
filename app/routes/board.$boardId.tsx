@@ -6,12 +6,10 @@
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors } from "@dnd-kit/core"
 import type { DragEndEvent, DragStartEvent } from "@dnd-kit/core"
 import { useState } from "react"
-import { data } from "react-router"
-import { z } from "zod"
 import { Board } from "~/components/board/Board"
 import { TileExplorer } from "~/components/board/TileExplorer"
 import { TileItem } from "~/components/board/TileItem"
-import { GET_IMPRINT_QUERY, APPLY_DIFF_MUTATION } from "~/graphql/queries"
+import { GET_IMPRINT_QUERY } from "~/graphql/queries"
 import { useBoardDiff } from "~/hooks/useBoardDiff"
 import { graphqlRequest } from "~/server/graphql"
 import type { Imprint } from "~/types/board"
@@ -41,79 +39,6 @@ export async function loader({ params }: Route.LoaderArgs) {
 		console.error("Failed to load imprint:", error)
 		throw new Response("Board not found", { status: 404 })
 	}
-}
-
-// Zod schemas for runtime validation
-const PositionSchema = z.object({
-	x: z.number(),
-	y: z.number(),
-})
-
-const DimensionsSchema = z.object({
-	width: z.union([z.literal(1), z.literal(2), z.literal(3)]),
-	height: z.union([z.literal(1), z.literal(2), z.literal(3)]),
-})
-
-const TilePartialSchema = z.object({
-	boardId: z.string().optional().nullable(),
-	position: PositionSchema.optional().nullable(),
-	size: DimensionsSchema.optional().nullable(),
-})
-
-const TileDiffSchema = z.object({
-	tileId: z.string(),
-	before: z.union([TilePartialSchema, z.null()]),
-	after: z.union([TilePartialSchema, z.null()]),
-	operationType: z.enum(["PLACE_TILE", "RESIZE_TILE", "REMOVE_TILE", "SWAP_TILES"]),
-})
-
-const ApplyDiffInputSchema = z.object({
-	imprintId: z.string(),
-	version: z.number(),
-	diff: TileDiffSchema,
-})
-
-// Action: Handle mutations (applyDiff, undo, redo)
-export async function action({ request }: Route.ActionArgs) {
-	const formData = await request.formData()
-	const intent = formData.get("intent") as string
-
-	// All intents use applyDiff mutation (including undo/redo)
-	if (intent === "applyDiff" || intent === "undo" || intent === "redo") {
-		const inputJson = formData.get("input") as string
-		const input = ApplyDiffInputSchema.parse(JSON.parse(inputJson))
-
-		try {
-			// DEMO: Add artificial delay to see optimistic UI in action
-			// Set to 0 to disable, or any milliseconds value (e.g., 2000 for 2 seconds)
-			const ARTIFICIAL_DELAY_MS = 2000
-
-			if (ARTIFICIAL_DELAY_MS > 0) {
-				// biome-ignore lint/suspicious/noConsole: Demo logging
-				console.log(`⏱️  Simulating ${ARTIFICIAL_DELAY_MS}ms network delay for ${intent}...`)
-				await new Promise((resolve) => setTimeout(resolve, ARTIFICIAL_DELAY_MS))
-			}
-
-			const response = await graphqlRequest<{ applyDiff: any }>(APPLY_DIFF_MUTATION, { input })
-
-			return data({
-				ok: true,
-				...response.applyDiff,
-			})
-		} catch (error) {
-			// biome-ignore lint/suspicious/noConsole: Server-side logging
-			console.error("applyDiff mutation failed:", error)
-			return data(
-				{
-					ok: false,
-					error: error instanceof Error ? error.message : "Unknown error",
-				},
-				{ status: 400 },
-			)
-		}
-	}
-
-	return data({ error: "Invalid intent" }, { status: 400 })
 }
 
 export default function BoardPage({ params }: Route.ComponentProps) {
