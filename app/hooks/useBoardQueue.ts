@@ -4,7 +4,7 @@
  * Processes operations one at a time to prevent race conditions
  */
 
-import React, { useEffect, useState, useTransition, useRef } from "react"
+import React, { useEffect, useState, useTransition } from "react"
 import { useLoaderData } from "react-router"
 import type { Board, Dimensions, Imprint, Position, Tile } from "~/types/board"
 import type { TileDiff } from "~/types/diff"
@@ -168,12 +168,6 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 	const historyManager = useHistory({
 		initialBoard: imprint.board,
 		tiles: allTiles,
-	})
-
-	// Keep a ref to the latest historyManager to avoid stale closures in async operations
-	const historyManagerRef = useRef(historyManager)
-	useEffect(() => {
-		historyManagerRef.current = historyManager
 	})
 
 	/* ========================================================================
@@ -342,8 +336,8 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 		// Reset to server state
 		setImprint(latestImprint)
 
-		// Reset history (use ref to get latest historyManager)
-		historyManagerRef.current.resetHistory(latestImprint.board, latestHistory)
+		// Reset history
+		historyManager.resetHistory(latestImprint.board, latestHistory)
 
 		// Show conflict message
 		setConflictMessage(
@@ -379,9 +373,9 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 		// Add USER operations to history immediately (optimistic history)
 		// This allows undo/redo to work even while operation is still processing
 		if (source === "USER") {
-			historyManagerRef.current.addDiffToHistory(diff)
+			historyManager.addDiffToHistory(diff)
 			// biome-ignore lint/suspicious/noConsole: Debug logging
-			console.log("📝 Added to history immediately, past.length:", historyManagerRef.current.history.past.length)
+			console.log("📝 Added to history immediately, past.length:", historyManager.history.past.length)
 		}
 
 		const operation: QueuedOperation = {
@@ -451,9 +445,7 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 	 * and enqueues the inverse operation to send to server.
 	 */
 	const undo = () => {
-		const currentHistory = historyManagerRef.current
-
-		if (currentHistory.history.past.length === 0) {
+		if (historyManager.history.past.length === 0) {
 			// Nothing to undo
 			// biome-ignore lint/suspicious/noConsole: Debug logging
 			console.log("⏸️  Nothing to undo")
@@ -461,7 +453,7 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 		}
 
 		// Get the last operation from history
-		const diffToUndo = currentHistory.history.past[currentHistory.history.past.length - 1]
+		const diffToUndo = historyManager.history.past[historyManager.history.past.length - 1]
 
 		// biome-ignore lint/suspicious/noConsole: Debug logging
 		console.log("⏮️  Undoing operation from history:", diffToUndo.operationType, diffToUndo.tileId)
@@ -475,7 +467,7 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 
 		// Update history immediately (shift past -> future)
 		// This is reflected in UI immediately
-		currentHistory.undo()
+		historyManager.undo()
 
 		// Enqueue the inverted operation as UNDO to send to server
 		// (won't be added to history again because source !== "USER")
@@ -488,18 +480,17 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 	 * They will be processed sequentially with proper conflict resolution
 	 */
 	const redo = () => {
-		const currentHistory = historyManagerRef.current
-		if (currentHistory.history.future.length === 0) {
+		if (historyManager.history.future.length === 0) {
 			return
 		}
 
-		const nextDiff = currentHistory.history.future[0]
+		const nextDiff = historyManager.history.future[0]
 
 		// biome-ignore lint/suspicious/noConsole: Debug logging
 		console.log("⏭️  Redoing:", nextDiff.operationType, nextDiff.tileId)
 
 		// Update local history first (optimistic)
-		currentHistory.redo()
+		historyManager.redo()
 
 		// Enqueue the operation as REDO (won't be added to history again)
 		enqueueOperation(nextDiff, "REDO")
