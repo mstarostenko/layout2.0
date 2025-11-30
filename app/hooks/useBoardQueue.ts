@@ -1,46 +1,126 @@
 /**
- * Board hook with operation queue for sequential execution and conflict resolution
- * Uses React 19's useOptimistic for instant UI updates
- * Processes operations one at a time to prevent race conditions
+ * =============================================================================
+ * useBoardQueue - Operation Queue for Sequential Execution & Conflict Resolution
+ * =============================================================================
+ *
+ * ARCHITECTURE OVERVIEW:
+ * ----------------------
+ * This hook implements a client-side operation queue that ensures sequential
+ * execution of board mutations while providing instant optimistic UI updates.
+ *
+ * ┌─────────────────────────────────────────────────────────────────────┐
+ * │                         POSITIVE PATH FLOW                           │
+ * ├─────────────────────────────────────────────────────────────────────┤
+ * │                                                                       │
+ * │  1. User Action (placeTile/resizeTile/undo/redo)                    │
+ * │     ↓                                                                 │
+ * │  2. enqueueOperation(diff, source)                                   │
+ * │     • Add operation to queue (status: PENDING)                       │
+ * │     • Add to history immediately (if source = USER)                  │
+ * │     ↓                                                                 │
+ * │  3. useMemo: Compute Optimistic State                               │
+ * │     • Apply ALL pending/processing diffs to base imprint            │
+ * │     • User sees changes INSTANTLY                                    │
+ * │     ↓                                                                 │
+ * │  4. useEffect: Queue Processor                                       │
+ * │     • Pick first PENDING operation                                   │
+ * │     • Mark as PROCESSING                                             │
+ * │     • Call GraphQL mutation                                          │
+ * │     ↓                                                                 │
+ * │  5. GraphQL Response (ok: true)                                      │
+ * │     • Update imprint with server version                             │
+ * │     • Remove operation from queue                                    │
+ * │     • Process next operation                                         │
+ * │                                                                       │
+ * │  ✅ Result: UI updated optimistically, server state synced           │
+ * │                                                                       │
+ * └─────────────────────────────────────────────────────────────────────┘
+ *
+ * ┌─────────────────────────────────────────────────────────────────────┐
+ * │                       CONFLICT PATH FLOW                             │
+ * ├─────────────────────────────────────────────────────────────────────┤
+ * │                                                                       │
+ * │  1-4. Same as Positive Path                                          │
+ * │     ↓                                                                 │
+ * │  5. GraphQL Response (ok: false) - Version Mismatch!                │
+ * │     • Server was modified by another user                            │
+ * │     • Server returns latestImprint & latestHistory                   │
+ * │     ↓                                                                 │
+ * │  6. handleConflict()                                                 │
+ * │     • Clear ENTIRE queue (discard all pending operations)           │
+ * │     • Reset imprint to server state                                  │
+ * │     • Reset history to server history                                │
+ * │     • Show conflict notification toast                               │
+ * │     ↓                                                                 │
+ * │  ❌ Result: User's pending changes reverted, board shows server truth │
+ * │                                                                       │
+ * └─────────────────────────────────────────────────────────────────────┘
+ *
+ * KEY FEATURES:
+ * -------------
+ * • Sequential Execution: Operations execute one-at-a-time (prevents race conditions)
+ * • Optimistic Updates: Instant UI feedback via useMemo-computed state
+ * • Conflict Resolution: Clear queue on version mismatch, reset to server state
+ * • Undo/Redo Support: Undo/redo operations enqueued like regular operations
+ * • Finite History: Operations added to history immediately, not on completion
+ *
+ * DATA STRUCTURES:
+ * ----------------
+ * • QueuedOperation: { id, diff, status, source }
+ *   - id: Unique identifier for tracking/removal
+ *   - diff: TileDiff with before/after state
+ *   - status: PENDING → PROCESSING → (removed on success)
+ *   - source: USER | UNDO | REDO (determines history behavior)
+ *
+ * • Imprint: { board, pool }
+ *   - board: Current board state with version number
+ *   - pool: Available tiles not placed on board
+ *
+ * CRITICAL INVARIANTS:
+ * --------------------
+ * 1. Always use imprint.board.version (server version), never optimistic version
+ * 2. Only one operation PROCESSING at a time (isProcessing semaphore)
+ * 3. USER operations add to history immediately when enqueued
+ * 4. UNDO/REDO operations modify history but don't re-add to history on completion
+ * 5. On conflict: clear queue BEFORE resetting isProcessing flag
+ *
  */
 
-import React, { useEffect, useState, useTransition } from "react"
-import { useLoaderData } from "react-router"
-import type { Board, Dimensions, Imprint, Position, Tile } from "~/types/board"
-import type { TileDiff } from "~/types/diff"
-import type { loader } from "~/routes/board.$boardId"
-import { useHistory } from "./useHistory"
+import React, { useEffect, useState } from "react";
+import { useLoaderData } from "react-router";
+import type { Board, Dimensions, Imprint, Position, Tile } from "~/types/board";
+import type { TileDiff } from "~/types/diff";
+import type { loader } from "~/routes/board.$boardId";
+import { useHistory } from "./useHistory";
 import {
-	applyDiff,
-	createPlaceTileDiff,
-	createResizeTileDiff,
-	stripTypename,
-} from "~/utils/diff"
-import { graphqlRequest } from "~/server/graphql"
-import { APPLY_DIFF_MUTATION } from "~/graphql/queries"
+  applyDiff,
+  createPlaceTileDiff,
+  createResizeTileDiff,
+  stripTypename,
+} from "~/utils/diff";
+import { graphqlRequest } from "~/server/graphql";
+import { APPLY_DIFF_MUTATION } from "~/graphql/queries";
 
 /* ============================================================================
    TYPES
 ============================================================================ */
 
 /**
- * Queued operation in the queue
- * Each operation has a unique ID and tracks its status
+ * Queued operation awaiting execution
  */
 interface QueuedOperation {
-	id: string // crypto.randomUUID()
-	diff: TileDiff // The actual operation
-	status: "PENDING" | "PROCESSING" | "SUCCESS" | "FAILED"
-	createdAt: number // Timestamp for debugging
-	source: "USER" | "UNDO" | "REDO" // Source of operation (for history management)
+  id: string; // Unique identifier for tracking and removal
+  diff: TileDiff; // The operation to execute
+  status: "PENDING" | "PROCESSING";
+  source: "USER" | "UNDO" | "REDO"; // Determines history behavior
 }
 
 /**
  * Hook options
  */
 interface UseBoardQueueOptions {
-	boardId: string
-	onConflict?: (serverBoard: Board, serverHistory: TileDiff[]) => void
+  boardId: string;
+  onConflict?: (serverBoard: Board, serverHistory: TileDiff[]) => void;
 }
 
 /* ============================================================================
@@ -49,53 +129,40 @@ interface UseBoardQueueOptions {
 
 /**
  * Apply a diff to an imprint (board + pool)
- * Updates both the board state and the pool based on operation type
+ * Updates both board state and pool based on before/after null values
  *
  * @param imprint - Current imprint state
  * @param diff - Diff to apply
  * @returns New imprint with diff applied
  */
 function applyDiffToImprint(imprint: Imprint, diff: TileDiff): Imprint {
-	// biome-ignore lint/suspicious/noConsole: Debug logging
-	console.log("🔄 Applying optimistic diff:", diff.operationType, diff.tileId, "before:", diff.before?.boardId, "after:", diff.after?.boardId)
+  // Update pool based on before/after state
+  // The operationType field is descriptive, but before/after null values determine behavior
+  let newPool = imprint.pool;
 
-	// Update pool based on before/after state (same logic as applyDiff)
-	// The operationType field is descriptive, but before/after null values determine behavior
-	let newPool = imprint.pool
+  if (diff.after === null) {
+    // Delete operation: tile removed from board, add back to pool
+    const tile: Tile = {
+      id: diff.tileId,
+      boardId: null,
+      position: null,
+      size: diff.before?.size as any,
+    };
+    newPool = [...imprint.pool, tile];
+  } else if (diff.before === null) {
+    // Insert operation: tile added to board, remove from pool
+    newPool = imprint.pool.filter((t) => t.id !== diff.tileId);
+  }
+  // Update operations (resize/move) don't affect pool
 
-	if (diff.after === null) {
-		// Delete operation: tile removed from board, add back to pool
-		// Get tile info from diff.before (has all the data)
-		const tile: Tile = {
-			id: diff.tileId,
-			boardId: null,
-			position: null,
-			size: diff.before?.size as any,
-		}
-		newPool = [...imprint.pool, tile]
-		// biome-ignore lint/suspicious/noConsole: Debug logging
-		console.log("✅ Added tile back to pool (after=null), new pool size:", newPool.length)
-	} else if (diff.before === null) {
-		// Insert operation: tile added to board, remove from pool
-		newPool = imprint.pool.filter((t) => t.id !== diff.tileId)
-		// biome-ignore lint/suspicious/noConsole: Debug logging
-		console.log("✅ Removed tile from pool (before=null), new pool size:", newPool.length)
-	}
-	// Update operations (resize/move) don't affect pool
+  // Apply diff to board
+  const newBoard = applyDiff(imprint.board, diff, newPool);
 
-	// Apply diff to board (use newPool for lookups)
-	const newBoard = applyDiff(imprint.board, diff, newPool)
-
-	const result = {
-		...imprint,
-		board: newBoard,
-		pool: newPool,
-	}
-
-	// biome-ignore lint/suspicious/noConsole: Debug logging
-	console.log("✅ Optimistic update complete, board cells:", newBoard.cells.filter(c => c.tile).length, "pool:", newPool.length)
-
-	return result
+  return {
+    ...imprint,
+    board: newBoard,
+    pool: newPool,
+  };
 }
 
 /* ============================================================================
@@ -106,7 +173,7 @@ function applyDiffToImprint(imprint: Imprint, diff: TileDiff): Imprint {
  * Hook for managing board state with operation queue
  *
  * Features:
- * - React 19's useOptimistic for immediate UI updates
+ * - useMemo for computing optimistic state from pending diffs
  * - Sequential operation execution (one at a time)
  * - Conflict resolution (clear entire queue on conflict)
  * - Diff-based history for undo/redo
@@ -116,429 +183,362 @@ function applyDiffToImprint(imprint: Imprint, diff: TileDiff): Imprint {
  * @returns Board state and operations
  */
 export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
-	// Get data from loader (server-side fetched)
-	const loaderData = useLoaderData<typeof loader>()
+  // Get data from loader (server-side fetched)
+  const loaderData = useLoaderData<typeof loader>();
 
-	// Server state (source of truth)
-	const [imprint, setImprint] = useState<Imprint>(loaderData.imprint)
+  // Server state (source of truth)
+  const [imprint, setImprint] = useState<Imprint>(loaderData.imprint);
 
-	// Operation queue (FIFO)
-	const [queue, setQueue] = useState<QueuedOperation[]>([])
+  // Operation queue (FIFO)
+  const [queue, setQueue] = useState<QueuedOperation[]>([]);
 
-	// Processing flag (prevents concurrent processing)
-	const [isProcessing, setIsProcessing] = useState(false)
+  // Processing flag (prevents concurrent processing)
+  const [isProcessing, setIsProcessing] = useState(false);
 
-	// Conflict message for UI
-	const [conflictMessage, setConflictMessage] = useState<string | null>(null)
+  // Conflict message for UI
+  const [conflictMessage, setConflictMessage] = useState<string | null>(null);
 
-	// useTransition for wrapping optimistic updates
-	const [isPending, startTransition] = useTransition()
+  // Sync with loader data when it changes (page navigation, etc)
+  useEffect(() => {
+    setImprint(loaderData.imprint);
+  }, [loaderData.imprint]);
 
-	// Sync with loader data when it changes (page navigation, etc)
-	useEffect(() => {
-		setImprint(loaderData.imprint)
-	}, [loaderData.imprint])
+  // Compute optimistic state by applying all pending queue diffs
+  // This runs on every render when queue changes
+  const optimisticImprint = React.useMemo(() => {
+    const pendingDiffs = queue
+      .filter((op) => op.status === "PENDING" || op.status === "PROCESSING")
+      .map((op) => op.diff);
 
-	// Compute optimistic state by applying all pending queue diffs
-	// This runs on every render when queue changes
-	const optimisticImprint = React.useMemo(() => {
-		const pendingDiffs = queue
-			.filter((op) => op.status === "PENDING" || op.status === "PROCESSING")
-			.map((op) => op.diff)
+    let result = imprint;
+    for (const diff of pendingDiffs) {
+      result = applyDiffToImprint(result, diff);
+    }
 
-		// biome-ignore lint/suspicious/noConsole: Debug logging
-		console.log("🔮 Computing optimistic state with", pendingDiffs.length, "pending diffs")
+    return result;
+  }, [imprint, queue]);
 
-		let result = imprint
-		for (const diff of pendingDiffs) {
-			result = applyDiffToImprint(result, diff)
-		}
+  // History management
+  // Use ALL tiles (both in pool and on board) for applyDiff
+  const allTiles = [
+    ...optimisticImprint.pool,
+    ...optimisticImprint.board.cells
+      .filter((c) => c.tile)
+      .map((c) => c.tile as Tile),
+  ];
 
-		return result
-	}, [imprint, queue])
+  const historyManager = useHistory({
+    initialBoard: imprint.board,
+    tiles: allTiles,
+  });
 
-	// History management with undo/redo
-	// Note: We use ALL tiles (both in pool and on board) for applyDiff
-	// We need to combine pool with tiles currently on board
-	const allTiles = [
-		...optimisticImprint.pool,
-		...optimisticImprint.board.cells.filter((c) => c.tile).map((c) => c.tile as Tile),
-	]
-
-	const historyManager = useHistory({
-		initialBoard: imprint.board,
-		tiles: allTiles,
-	})
-
-	/* ========================================================================
+  /* ========================================================================
 	   QUEUE PROCESSOR
 	======================================================================== */
 
-	/**
-	 * Queue processor - runs whenever queue or isProcessing changes
-	 * Picks up the first PENDING operation and processes it
-	 */
-	useEffect(() => {
-		const pendingOps = queue.filter((op) => op.status === "PENDING")
+  /**
+   * Queue processor - runs whenever queue or isProcessing changes
+   * Picks up the first PENDING operation and processes it
+   */
+  useEffect(() => {
+    const pendingOps = queue.filter((op) => op.status === "PENDING");
 
-		// Don't process if already processing or no pending ops
-		if (isProcessing || pendingOps.length === 0) {
-			return
-		}
+    // Don't process if already processing or no pending ops
+    if (isProcessing || pendingOps.length === 0) {
+      return;
+    }
 
-		// Process first pending operation
-		processOperation(pendingOps[0])
-	}, [queue, isProcessing])
+    // Process first pending operation
+    processOperation(pendingOps[0]);
+  }, [queue, isProcessing]);
 
-	/* ========================================================================
+  /* ========================================================================
 	   PROCESS OPERATION
 	======================================================================== */
 
-	/**
-	 * Process a single operation from the queue
-	 * Sends GraphQL mutation and handles success/conflict
-	 *
-	 * @param operation - Operation to process
-	 */
-	const processOperation = async (operation: QueuedOperation) => {
-		setIsProcessing(true)
+  /**
+   * Process a single operation from the queue
+   * Sends GraphQL mutation and handles success/conflict
+   *
+   * @param operation - Operation to process
+   */
+  const processOperation = async (operation: QueuedOperation) => {
+    setIsProcessing(true);
 
-		// Mark operation as PROCESSING in queue
-		setQueue((prev) =>
-			prev.map((op) =>
-				op.id === operation.id ? { ...op, status: "PROCESSING" as const } : op
-			)
-		)
+    // Mark operation as PROCESSING in queue
+    setQueue((prev) =>
+      prev.map((op) =>
+        op.id === operation.id ? { ...op, status: "PROCESSING" as const } : op,
+      ),
+    );
 
-		// biome-ignore lint/suspicious/noConsole: Debug logging
-		console.log("🔧 Processing operation:", operation.diff.operationType, operation.diff.tileId, "with version:", imprint.board.version)
+    try {
+      // Artificial delay for testing (keep for demo purposes)
+      const ARTIFICIAL_DELAY_MS = 2000;
+      if (ARTIFICIAL_DELAY_MS > 0) {
+        await new Promise((resolve) =>
+          setTimeout(resolve, ARTIFICIAL_DELAY_MS),
+        );
+      }
 
-		try {
-			// Artificial delay for testing (keep for demo purposes)
-			const ARTIFICIAL_DELAY_MS = 2000
-			if (ARTIFICIAL_DELAY_MS > 0) {
-				// biome-ignore lint/suspicious/noConsole: Demo logging
-				console.log(`⏱️  Simulating ${ARTIFICIAL_DELAY_MS}ms network delay...`)
-				await new Promise((resolve) => setTimeout(resolve, ARTIFICIAL_DELAY_MS))
-			}
+      // Call server via GraphQL
+      const response = await graphqlRequest<{ applyDiff: any }>(
+        APPLY_DIFF_MUTATION,
+        {
+          input: {
+            imprintId: boardId,
+            version: imprint.board.version, // ⚠️ CRITICAL: Use server version!
+            diff: {
+              tileId: operation.diff.tileId,
+              before: stripTypename(operation.diff.before),
+              after: stripTypename(operation.diff.after),
+              operationType: operation.diff.operationType,
+            },
+          },
+        },
+      );
 
-			// Call server via GraphQL
-			const response = await graphqlRequest<{ applyDiff: any }>(APPLY_DIFF_MUTATION, {
-				input: {
-					imprintId: boardId,
-					version: imprint.board.version, // ⚠️ CRITICAL: Use server version!
-					diff: {
-						tileId: operation.diff.tileId,
-						before: stripTypename(operation.diff.before),
-						after: stripTypename(operation.diff.after),
-						operationType: operation.diff.operationType,
-					},
-				},
-			})
+      // SUCCESS PATH
+      if (response.applyDiff.ok) {
+        // Check if operation is still in queue (might have been cancelled by user)
+        setQueue((prev) => {
+          const stillInQueue = prev.some((op) => op.id === operation.id);
 
-			// biome-ignore lint/suspicious/noConsole: Debug logging
-			console.log("📡 Server response:", response.applyDiff.ok ? "SUCCESS" : "CONFLICT/FAILURE", response.applyDiff)
+          if (!stillInQueue) {
+            // Operation was cancelled while in flight, ignore the response
+            setIsProcessing(false);
+            return prev;
+          }
 
-			// SUCCESS PATH
-			if (response.applyDiff.ok) {
-				// biome-ignore lint/suspicious/noConsole: Debug logging
-				console.log("✅ Operation succeeded, new version:", response.applyDiff.latestImprint.board.version, "source:", operation.source)
+          // Operation still in queue, apply the response
+          // Update server state with new version
+          setImprint(response.applyDiff.latestImprint);
 
-				// Check if operation is still in queue (might have been cancelled by user)
-				setQueue((prev) => {
-					const stillInQueue = prev.some((op) => op.id === operation.id)
+          // History was already updated when operation was enqueued
+          // No need to add to history again here
 
-					if (!stillInQueue) {
-						// Operation was cancelled while in flight, ignore the response
-						// biome-ignore lint/suspicious/noConsole: Debug logging
-						console.log("⏹️  Operation was cancelled, ignoring server response")
-						setIsProcessing(false)
-						return prev
-					}
+          // Allow next operation
+          setIsProcessing(false);
 
-					// Operation still in queue, apply the response
-					// Update server state with new version
-					// This will trigger useEffect in useHistory to update present board
-					setImprint(response.applyDiff.latestImprint)
+          // Remove from queue
+          return prev.filter((op) => op.id !== operation.id);
+        });
+      } else {
+        // CONFLICT/FAILURE PATH (ok: false)
+        // Check if server provided latestImprint (conflict case)
+        if (response.applyDiff.latestImprint) {
+          handleConflict({
+            latestImprint: response.applyDiff.latestImprint,
+            latestHistory: response.applyDiff.latestHistory || [],
+          });
+        } else {
+          // Other failure without latestImprint
+          // Clear queue and allow retry
+          setQueue([]);
+          setIsProcessing(false);
+        }
+      }
+    } catch (error: any) {
+      // EXCEPTION PATH (network error, GraphQL error, etc)
+      // Check if error contains conflict info
+      if (error.response?.errors?.[0]?.extensions?.latestImprint) {
+        handleConflict(error.response.errors[0].extensions);
+      } else {
+        // Other errors - clear queue and reset
+        setQueue([]);
+        setIsProcessing(false);
+      }
+    }
+  };
 
-					// History was already updated when operation was enqueued
-					// No need to add to history again here
-
-					// Allow next operation
-					setIsProcessing(false)
-
-					// Remove from queue
-					return prev.filter((op) => op.id !== operation.id)
-				})
-			} else {
-				// CONFLICT/FAILURE PATH (ok: false)
-				// biome-ignore lint/suspicious/noConsole: Debug logging
-				console.log("⚠️ Operation failed (ok: false), checking for latestImprint...")
-
-				// Check if server provided latestImprint (conflict case)
-				if (response.applyDiff.latestImprint) {
-					// biome-ignore lint/suspicious/noConsole: Debug logging
-					console.log("🔄 Conflict detected, resetting to server state")
-
-					handleConflict({
-						latestImprint: response.applyDiff.latestImprint,
-						latestHistory: response.applyDiff.latestHistory || []
-					})
-				} else {
-					// Other failure without latestImprint
-					// biome-ignore lint/suspicious/noConsole: Development debugging
-					console.error("❌ Operation failed without latestImprint:", response.applyDiff)
-
-					// Clear queue and allow retry
-					setQueue([])
-					setIsProcessing(false)
-				}
-			}
-		} catch (error: any) {
-			// EXCEPTION PATH (network error, GraphQL error, etc)
-			// biome-ignore lint/suspicious/noConsole: Development debugging
-			console.error("💥 Exception during operation:", error)
-
-			// Check if error contains conflict info
-			if (error.response?.errors?.[0]?.extensions?.latestImprint) {
-				// biome-ignore lint/suspicious/noConsole: Debug logging
-				console.log("🔄 Conflict in exception, resetting to server state")
-
-				handleConflict(error.response.errors[0].extensions)
-			} else {
-				// Other errors - clear queue and reset
-				// biome-ignore lint/suspicious/noConsole: Development debugging
-				console.error("❌ Unhandled error, clearing queue")
-
-				setQueue([])
-				setIsProcessing(false)
-			}
-		}
-	}
-
-	/* ========================================================================
+  /* ========================================================================
 	   CONFLICT RESOLUTION
 	======================================================================== */
 
-	/**
-	 * Handle conflict when server rejects operation
-	 * Clears ENTIRE queue and resets to server state
-	 *
-	 * @param extensions - Error extensions from GraphQL response
-	 */
-	const handleConflict = (extensions: any) => {
-		const latestImprint = extensions.latestImprint
-		const latestHistory = extensions.latestHistory || []
+  /**
+   * Handle conflict when server rejects operation
+   * Clears ENTIRE queue and resets to server state
+   *
+   * @param extensions - Error extensions from GraphQL response
+   */
+  const handleConflict = (extensions: any) => {
+    const latestImprint = extensions.latestImprint;
+    const latestHistory = extensions.latestHistory || [];
 
-		// Clear ENTIRE queue ⚠️ This is the key difference!
-		setQueue([])
+    // Clear ENTIRE queue
+    setQueue([]);
 
-		// Reset to server state
-		setImprint(latestImprint)
+    // Reset to server state
+    setImprint(latestImprint);
 
-		// Reset history
-		historyManager.resetHistory(latestImprint.board, latestHistory)
+    // Reset history
+    historyManager.resetHistory(latestImprint.board, latestHistory);
 
-		// Show conflict message
-		setConflictMessage(
-			"Board was modified by another user. Your pending changes have been reverted.",
-		)
+    // Show conflict message
+    setConflictMessage(
+      "Board was modified by another user. Your pending changes have been reverted.",
+    );
 
-		// Allow new operations
-		setIsProcessing(false)
+    // Allow new operations
+    setIsProcessing(false);
 
-		// Notify parent
-		onConflict?.(latestImprint.board, latestHistory)
+    // Notify parent
+    onConflict?.(latestImprint.board, latestHistory);
 
-		// Auto-dismiss after 5s
-		setTimeout(() => setConflictMessage(null), 5000)
-	}
+    // Auto-dismiss after 5s
+    setTimeout(() => setConflictMessage(null), 5000);
+  };
 
-	/* ========================================================================
+  /* ========================================================================
 	   ENQUEUE OPERATION
 	======================================================================== */
 
-	/**
-	 * Enqueue an operation and apply it optimistically
-	 * This is synchronous - user sees instant feedback
-	 * Optimistic state is computed automatically from queue in useMemo
-	 *
-	 * @param diff - Diff to enqueue
-	 * @param source - Source of operation (USER, UNDO, or REDO)
-	 */
-	const enqueueOperation = (diff: TileDiff, source: "USER" | "UNDO" | "REDO" = "USER") => {
-		// biome-ignore lint/suspicious/noConsole: Debug logging
-		console.log("📥 Enqueuing operation:", diff.operationType, diff.tileId, "source:", source)
+  /**
+   * Enqueue an operation and apply it optimistically
+   * This is synchronous - user sees instant feedback
+   * Optimistic state is computed automatically from queue in useMemo
+   *
+   * @param diff - Diff to enqueue
+   * @param source - Source of operation (USER, UNDO, or REDO)
+   */
+  const enqueueOperation = (
+    diff: TileDiff,
+    source: "USER" | "UNDO" | "REDO" = "USER",
+  ) => {
+    // Add USER operations to history immediately (optimistic history)
+    // This allows undo/redo to work even while operation is still processing
+    if (source === "USER") {
+      historyManager.addDiffToHistory(diff);
+    }
 
-		// Add USER operations to history immediately (optimistic history)
-		// This allows undo/redo to work even while operation is still processing
-		if (source === "USER") {
-			historyManager.addDiffToHistory(diff)
-			// biome-ignore lint/suspicious/noConsole: Debug logging
-			console.log("📝 Added to history immediately, past.length:", historyManager.history.past.length)
-		}
+    const operation: QueuedOperation = {
+      id: crypto.randomUUID(),
+      diff,
+      status: "PENDING",
+      source,
+    };
 
-		const operation: QueuedOperation = {
-			id: crypto.randomUUID(),
-			diff,
-			status: "PENDING",
-			createdAt: Date.now(),
-			source,
-		}
+    // Add to queue - this will trigger useMemo to recompute optimistic state
+    setQueue((prev) => [...prev, operation]);
+  };
 
-		// Add to queue - this will trigger useMemo to recompute optimistic state
-		setQueue((prev) => {
-			const newQueue = [...prev, operation]
-			// biome-ignore lint/suspicious/noConsole: Debug logging
-			console.log("📝 Queue updated, length:", newQueue.length)
-			return newQueue
-		})
-	}
-
-	/* ========================================================================
+  /* ========================================================================
 	   PUBLIC API
 	======================================================================== */
 
-	/**
-	 * Place a tile from TileExplorer onto the board
-	 * Pool update is handled automatically by useOptimistic reducer
-	 */
-	const placeTile = async (tileId: string, position: Position) => {
-		// Use optimistic pool to find tile (in case it was just added optimistically)
-		const tile = optimisticImprint.pool.find((t) => t.id === tileId)
-		if (!tile) {
-			// biome-ignore lint/suspicious/noConsole: Development debugging
-			console.error(`Tile ${tileId} not found in pool`)
-			return
-		}
+  /**
+   * Place a tile from TileExplorer onto the board
+   * Pool update is handled automatically by useMemo
+   */
+  const placeTile = async (tileId: string, position: Position) => {
+    // Use optimistic pool to find tile (in case it was just added optimistically)
+    const tile = optimisticImprint.pool.find((t) => t.id === tileId);
+    if (!tile) {
+      return;
+    }
 
-		// biome-ignore lint/suspicious/noConsole: Debug logging
-		console.log("🎯 placeTile called:", tileId, "at", position)
+    const diff = createPlaceTileDiff(tile, position, boardId);
+    enqueueOperation(diff);
+  };
 
-		const diff = createPlaceTileDiff(tile, position, boardId)
-		enqueueOperation(diff)
-	}
+  /**
+   * Resize a tile at its current position
+   */
+  const resizeTile = async (tileId: string, newSize: Dimensions) => {
+    // Find the tile from board cells
+    const placedTile = historyManager.board.cells.find(
+      (cell) => cell.tile?.id === tileId,
+    )?.tile;
 
-	/**
-	 * Resize a tile at its current position
-	 */
-	const resizeTile = async (tileId: string, newSize: Dimensions) => {
-		// Find the tile from board cells
-		const placedTile = historyManager.board.cells.find(
-			(cell) => cell.tile?.id === tileId,
-		)?.tile
+    if (!placedTile) {
+      return;
+    }
 
-		if (!placedTile) {
-			// biome-ignore lint/suspicious/noConsole: Development debugging
-			console.error(`Tile ${tileId} not found on board`)
-			return
-		}
+    const diff = createResizeTileDiff(placedTile, newSize);
+    enqueueOperation(diff);
+  };
 
-		const diff = createResizeTileDiff(placedTile, newSize)
-		enqueueOperation(diff)
-	}
+  /**
+   * Undo the last operation
+   *
+   * Takes the most recent operation from history, shifts it to future (undo),
+   * and enqueues the inverse operation to send to server.
+   */
+  const undo = () => {
+    if (historyManager.history.past.length === 0) {
+      return;
+    }
 
-	/**
-	 * Undo the last operation
-	 *
-	 * Takes the most recent operation from history, shifts it to future (undo),
-	 * and enqueues the inverse operation to send to server.
-	 */
-	const undo = () => {
-		if (historyManager.history.past.length === 0) {
-			// Nothing to undo
-			// biome-ignore lint/suspicious/noConsole: Debug logging
-			console.log("⏸️  Nothing to undo")
-			return
-		}
+    // Get the last operation from history
+    const diffToUndo =
+      historyManager.history.past[historyManager.history.past.length - 1];
 
-		// Get the last operation from history
-		const diffToUndo = historyManager.history.past[historyManager.history.past.length - 1]
+    // Invert the diff (swap before and after)
+    const invertedDiff: TileDiff = {
+      ...diffToUndo,
+      before: diffToUndo.after,
+      after: diffToUndo.before,
+    };
 
-		// biome-ignore lint/suspicious/noConsole: Debug logging
-		console.log("⏮️  Undoing operation from history:", diffToUndo.operationType, diffToUndo.tileId)
+    // Update history immediately (shift past -> future)
+    // This is reflected in UI immediately
+    historyManager.undo();
 
-		// Invert the diff (swap before and after)
-		const invertedDiff: TileDiff = {
-			...diffToUndo,
-			before: diffToUndo.after,
-			after: diffToUndo.before,
-		}
+    // Enqueue the inverted operation as UNDO to send to server
+    // (won't be added to history again because source !== "USER")
+    enqueueOperation(invertedDiff, "UNDO");
+  };
 
-		// Update history immediately (shift past -> future)
-		// This is reflected in UI immediately
-		historyManager.undo()
+  /**
+   * Redo the last undone operation
+   * Redo operations go through the queue like any other operation
+   * They will be processed sequentially with proper conflict resolution
+   */
+  const redo = () => {
+    if (historyManager.history.future.length === 0) {
+      return;
+    }
 
-		// Enqueue the inverted operation as UNDO to send to server
-		// (won't be added to history again because source !== "USER")
-		enqueueOperation(invertedDiff, "UNDO")
-	}
+    const nextDiff = historyManager.history.future[0];
 
-	/**
-	 * Redo the last undone operation
-	 * Redo operations go through the queue like any other operation
-	 * They will be processed sequentially with proper conflict resolution
-	 */
-	const redo = () => {
-		if (historyManager.history.future.length === 0) {
-			return
-		}
+    // Update local history first (optimistic)
+    historyManager.redo();
 
-		const nextDiff = historyManager.history.future[0]
+    // Enqueue the operation as REDO (won't be added to history again)
+    enqueueOperation(nextDiff, "REDO");
+  };
 
-		// biome-ignore lint/suspicious/noConsole: Debug logging
-		console.log("⏭️  Redoing:", nextDiff.operationType, nextDiff.tileId)
-
-		// Update local history first (optimistic)
-		historyManager.redo()
-
-		// Enqueue the operation as REDO (won't be added to history again)
-		enqueueOperation(nextDiff, "REDO")
-	}
-
-	/* ========================================================================
+  /* ========================================================================
 	   RETURN
 	======================================================================== */
 
-	// Calculate queue length (pending + processing operations)
-	const queueLength = queue.filter(
-		(op) => op.status === "PENDING" || op.status === "PROCESSING",
-	).length
+  // Calculate queue length (pending + processing operations)
+  const queueLength = queue.filter(
+    (op) => op.status === "PENDING" || op.status === "PROCESSING",
+  ).length;
 
-	const hasQueuedOperations = queueLength > 0
+  const hasQueuedOperations = queueLength > 0;
 
-	// USER operations are added to history immediately when enqueued
-	// So we can check history directly for undo availability
-	const canUndo = historyManager.canUndo
+  return {
+    // State (optimistic - computed from queue)
+    board: optimisticImprint.board,
+    pool: optimisticImprint.pool,
 
-	// biome-ignore lint/suspicious/noConsole: Debug logging
-	console.log("🎯 useBoardQueue render - canUndo:", canUndo, "history.past.length:", historyManager.history.past.length, "queueLength:", queueLength)
+    // Queue info
+    queueLength,
+    hasQueuedOperations,
 
-	return {
-		// State (optimistic)
-		board: optimisticImprint.board,
-		pool: optimisticImprint.pool,
+    // Status
+    conflictMessage,
 
-		// Server state (for debugging)
-		serverBoard: imprint.board,
-		serverPool: imprint.pool,
+    // Operations
+    placeTile,
+    resizeTile,
 
-		// Queue info
-		queueLength,
-		hasQueuedOperations,
-
-		// Status
-		isPending,
-		conflictMessage,
-
-		// Operations (same API as useBoardDiff)
-		placeTile,
-		resizeTile,
-
-		// History (undo/redo go through queue naturally)
-		undo,
-		redo,
-		canUndo,
-		canRedo: historyManager.canRedo,
-	}
+    // History (undo/redo go through queue naturally)
+    undo,
+    redo,
+    canUndo: historyManager.canUndo,
+    canRedo: historyManager.canRedo,
+  };
 }
