@@ -34,6 +34,7 @@ export function TileItem({ tile, isDragging: isDraggingProp }: TileItemProps) {
 			data-tile-id={tile.id}
 			{...listeners}
 			{...attributes}
+			suppressHydrationWarning
 		>
 			<div className="flex items-center justify-between">
 				<div className="flex items-center gap-3">

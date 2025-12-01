@@ -53,7 +53,6 @@ export default function QueueBoardPage({ params }: Route.ComponentProps) {
 		pool,
 		queueLength,
 		hasQueuedOperations,
-		isPending,
 		conflictMessage,
 		placeTile,
 		resizeTile,
@@ -192,7 +191,7 @@ export default function QueueBoardPage({ params }: Route.ComponentProps) {
 								height: newSize.height as 1 | 2 | 3,
 							})
 						}}
-						hasPendingOperations={isPending || hasQueuedOperations}
+						hasPendingOperations={hasQueuedOperations}
 						onUndo={undo}
 						onRedo={redo}
 						canUndo={canUndo}
