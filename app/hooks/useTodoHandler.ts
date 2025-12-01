@@ -65,45 +65,45 @@ export function useTodoHandler({ listId, initialList, onConflict }: UseTodoHandl
 	 * Execute a diff operation with optimistic update
 	 */
 	const executeDiff = async (diff: TodoDiff, source: "USER" | "UNDO" | "REDO" = "USER") => {
-		// Apply optimistic update immediately
-		// Wrapped in startTransition since this is NOT called from <form action>
-		startTransition(() => {
-			setOptimisticList(diff)
-		})
+		// Apply optimistic update immediately (OUTSIDE startTransition)
+		setOptimisticList(diff)
 
 		// Add to history immediately for USER operations
 		if (source === "USER") {
 			historyManager.addDiffToHistory(diff)
 		}
 
-		try {
-			const response = await applyTodoDiffMutation({
-				listId,
-				version: list.version,
-				diff,
-			})
+		// Wrap only the async server call in startTransition
+		startTransition(async () => {
+			try {
+				const response = await applyTodoDiffMutation({
+					listId,
+					version: list.version,
+					diff,
+				})
 
-			if (response.ok && response.latestList) {
-				// Trust optimistic update, only sync server state
-				setList(response.latestList)
-				historyManager.syncList(response.latestList)
-			} else if (!response.ok && response.latestList) {
-				// Conflict: reset to server state
-				setConflictMessage(
-					"List was modified by another user. Your changes have been reverted.",
-				)
+				if (response.ok && response.latestList) {
+					// Trust optimistic update, only sync server state
+					setList(response.latestList)
+					historyManager.syncList(response.latestList)
+				} else if (!response.ok && response.latestList) {
+					// Conflict: reset to server state
+					setConflictMessage(
+						"List was modified by another user. Your changes have been reverted.",
+					)
 
-				setList(response.latestList)
-				historyManager.resetHistory(response.latestList, response.latestHistory || [])
+					setList(response.latestList)
+					historyManager.resetHistory(response.latestList, response.latestHistory || [])
 
-				onConflict?.(response.latestList, response.latestHistory || [])
+					onConflict?.(response.latestList, response.latestHistory || [])
 
-				setTimeout(() => setConflictMessage(null), 5000)
+					setTimeout(() => setConflictMessage(null), 5000)
+				}
+			} catch (error) {
+				// biome-ignore lint/suspicious/noConsole: Development debugging
+				console.error("Failed to apply diff:", error)
 			}
-		} catch (error) {
-			// biome-ignore lint/suspicious/noConsole: Development debugging
-			console.error("Failed to apply diff:", error)
-		}
+		})
 	}
 
 	/**
@@ -166,35 +166,36 @@ export function useTodoHandler({ listId, initialList, onConflict }: UseTodoHandl
 		// Update local history first
 		historyManager.undo()
 
-		// Apply inverted diff with startTransition
-		startTransition(() => {
-			setOptimisticList(invertedDiff)
-		})
+		// Apply optimistic update immediately (OUTSIDE startTransition)
+		setOptimisticList(invertedDiff)
 
-		try {
-			const response = await applyTodoDiffMutation({
-				listId,
-				version: list.version,
-				diff: invertedDiff,
-			})
+		// Wrap only the async server call in startTransition
+		startTransition(async () => {
+			try {
+				const response = await applyTodoDiffMutation({
+					listId,
+					version: list.version,
+					diff: invertedDiff,
+				})
 
-			if (response.ok && response.latestList) {
-				setList(response.latestList)
-				historyManager.syncList(response.latestList)
-			} else if (!response.ok && response.latestList) {
-				// Conflict
-				setConflictMessage(
-					"List was modified by another user. Your changes have been reverted.",
-				)
-				setList(response.latestList)
-				historyManager.resetHistory(response.latestList, response.latestHistory || [])
-				onConflict?.(response.latestList, response.latestHistory || [])
-				setTimeout(() => setConflictMessage(null), 5000)
+				if (response.ok && response.latestList) {
+					setList(response.latestList)
+					historyManager.syncList(response.latestList)
+				} else if (!response.ok && response.latestList) {
+					// Conflict
+					setConflictMessage(
+						"List was modified by another user. Your changes have been reverted.",
+					)
+					setList(response.latestList)
+					historyManager.resetHistory(response.latestList, response.latestHistory || [])
+					onConflict?.(response.latestList, response.latestHistory || [])
+					setTimeout(() => setConflictMessage(null), 5000)
+				}
+			} catch (error) {
+				// biome-ignore lint/suspicious/noConsole: Development debugging
+				console.error("Failed to undo:", error)
 			}
-		} catch (error) {
-			// biome-ignore lint/suspicious/noConsole: Development debugging
-			console.error("Failed to undo:", error)
-		}
+		})
 	}
 
 	/**
@@ -208,35 +209,36 @@ export function useTodoHandler({ listId, initialList, onConflict }: UseTodoHandl
 		// Update local history first
 		historyManager.redo()
 
-		// Apply diff with startTransition
-		startTransition(() => {
-			setOptimisticList(nextDiff)
-		})
+		// Apply optimistic update immediately (OUTSIDE startTransition)
+		setOptimisticList(nextDiff)
 
-		try {
-			const response = await applyTodoDiffMutation({
-				listId,
-				version: list.version,
-				diff: nextDiff,
-			})
+		// Wrap only the async server call in startTransition
+		startTransition(async () => {
+			try {
+				const response = await applyTodoDiffMutation({
+					listId,
+					version: list.version,
+					diff: nextDiff,
+				})
 
-			if (response.ok && response.latestList) {
-				setList(response.latestList)
-				historyManager.syncList(response.latestList)
-			} else if (!response.ok && response.latestList) {
-				// Conflict
-				setConflictMessage(
-					"List was modified by another user. Your changes have been reverted.",
-				)
-				setList(response.latestList)
-				historyManager.resetHistory(response.latestList, response.latestHistory || [])
-				onConflict?.(response.latestList, response.latestHistory || [])
-				setTimeout(() => setConflictMessage(null), 5000)
+				if (response.ok && response.latestList) {
+					setList(response.latestList)
+					historyManager.syncList(response.latestList)
+				} else if (!response.ok && response.latestList) {
+					// Conflict
+					setConflictMessage(
+						"List was modified by another user. Your changes have been reverted.",
+					)
+					setList(response.latestList)
+					historyManager.resetHistory(response.latestList, response.latestHistory || [])
+					onConflict?.(response.latestList, response.latestHistory || [])
+					setTimeout(() => setConflictMessage(null), 5000)
+				}
+			} catch (error) {
+				// biome-ignore lint/suspicious/noConsole: Development debugging
+				console.error("Failed to redo:", error)
 			}
-		} catch (error) {
-			// biome-ignore lint/suspicious/noConsole: Development debugging
-			console.error("Failed to redo:", error)
-		}
+		})
 	}
 
 	return {
