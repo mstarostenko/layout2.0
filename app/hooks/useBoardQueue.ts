@@ -273,15 +273,6 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
     );
 
     try {
-      // Artificial delay for testing (keep for demo purposes)
-      const ARTIFICIAL_DELAY_MS = 2000;
-      if (ARTIFICIAL_DELAY_MS > 0) {
-        await new Promise((resolve) =>
-          setTimeout(resolve, ARTIFICIAL_DELAY_MS),
-        );
-      }
-
-      // Call server via GraphQL
       const response = await graphqlRequest<{ applyDiff: any }>(
         APPLY_DIFF_MUTATION,
         {

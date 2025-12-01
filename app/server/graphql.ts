@@ -16,6 +16,13 @@ export const graphqlClient = new GraphQLClient(graphqlEndpoint, {
 })
 
 /**
+ * Artificial delay to simulate network latency + server processing time
+ * Makes optimistic updates visible during demo
+ * Set to 0 in production
+ */
+const ARTIFICIAL_DELAY_MS = 2000
+
+/**
  * Helper function for making GraphQL requests with error handling
  *
  * @param query - GraphQL query or mutation string
@@ -27,6 +34,11 @@ export async function graphqlRequest<T>(
 	query: string,
 	variables?: Record<string, unknown>,
 ): Promise<T> {
+	// Simulate network + server delay for demo purposes
+	if (ARTIFICIAL_DELAY_MS > 0) {
+		await new Promise((resolve) => setTimeout(resolve, ARTIFICIAL_DELAY_MS))
+	}
+
 	try {
 		return await graphqlClient.request<T>(query, variables)
 	} catch (error) {

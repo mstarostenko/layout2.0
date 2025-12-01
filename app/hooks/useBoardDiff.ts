@@ -108,15 +108,6 @@ export function useBoardDiff({ boardId, onConflict }: UseBoardDiffOptions) {
     });
 
     try {
-      // Artificial delay for testing (keep for demo purposes)
-      const ARTIFICIAL_DELAY_MS = 2000;
-      if (ARTIFICIAL_DELAY_MS > 0) {
-        // biome-ignore lint/suspicious/noConsole: Demo logging
-        console.log(`⏱️  Simulating ${ARTIFICIAL_DELAY_MS}ms network delay...`);
-        await new Promise((resolve) => setTimeout(resolve, ARTIFICIAL_DELAY_MS));
-      }
-
-      // Call server via GraphQL
       const response = await graphqlRequest<{ applyDiff: any }>(
         APPLY_DIFF_MUTATION,
         {
@@ -233,14 +224,6 @@ export function useBoardDiff({ boardId, onConflict }: UseBoardDiffOptions) {
     });
 
     try {
-      // Artificial delay for testing
-      const ARTIFICIAL_DELAY_MS = 2000;
-      if (ARTIFICIAL_DELAY_MS > 0) {
-        // biome-ignore lint/suspicious/noConsole: Demo logging
-        console.log(`⏱️  Simulating ${ARTIFICIAL_DELAY_MS}ms network delay for undo...`);
-        await new Promise((resolve) => setTimeout(resolve, ARTIFICIAL_DELAY_MS));
-      }
-
       const response = await graphqlRequest<{ applyDiff: any }>(
         APPLY_DIFF_MUTATION,
         {
@@ -308,14 +291,6 @@ export function useBoardDiff({ boardId, onConflict }: UseBoardDiffOptions) {
     });
 
     try {
-      // Artificial delay for testing
-      const ARTIFICIAL_DELAY_MS = 2000;
-      if (ARTIFICIAL_DELAY_MS > 0) {
-        // biome-ignore lint/suspicious/noConsole: Demo logging
-        console.log(`⏱️  Simulating ${ARTIFICIAL_DELAY_MS}ms network delay for redo...`);
-        await new Promise((resolve) => setTimeout(resolve, ARTIFICIAL_DELAY_MS));
-      }
-
       const response = await graphqlRequest<{ applyDiff: any }>(
         APPLY_DIFF_MUTATION,
         {
