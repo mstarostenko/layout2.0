@@ -106,7 +106,7 @@ export default function DemoIndexRoute() {
 									TodoList Demo
 								</Link>
 								<Link
-									to="/demo/queue/board/demo-board"
+									to="/demo/queue/board/board-1"
 									className="flex-1 rounded-lg border-2 border-blue-500 px-6 py-3 text-center font-semibold text-blue-600 transition-colors hover:bg-blue-50"
 								>
 									Board Demo
@@ -157,7 +157,7 @@ export default function DemoIndexRoute() {
 									TodoList Demo
 								</Link>
 								<Link
-									to="/demo/use-opt/in-form/board/demo-board"
+									to="/demo/use-opt/in-form/board/board-1"
 									className="flex-1 rounded-lg border-2 border-green-500 px-6 py-3 text-center font-semibold text-green-600 transition-colors hover:bg-green-50"
 								>
 									Board Demo
@@ -209,7 +209,7 @@ export default function DemoIndexRoute() {
 									TodoList Demo
 								</Link>
 								<Link
-									to="/demo/use-opt/handler/board/demo-board"
+									to="/demo/use-opt/handler/board/board-1"
 									className="flex-1 rounded-lg border-2 border-purple-500 px-6 py-3 text-center font-semibold text-purple-600 transition-colors hover:bg-purple-50"
 								>
 									Board Demo
@@ -260,7 +260,7 @@ export default function DemoIndexRoute() {
 									TodoList Demo
 								</Link>
 								<Link
-									to="/demo/use-opt/action/board/demo-board"
+									to="/demo/use-opt/action/board/board-1"
 									className="flex-1 rounded-lg border-2 border-orange-500 px-6 py-3 text-center font-semibold text-orange-600 transition-colors hover:bg-orange-50"
 								>
 									Board Demo
@@ -313,7 +313,7 @@ export default function DemoIndexRoute() {
 									TodoList Demo
 								</Link>
 								<Link
-									to="/demo/remix-pending-ui/board/demo-board"
+									to="/demo/remix-pending-ui/board/board-1"
 									className="flex-1 rounded-lg border-2 border-red-500 px-6 py-3 text-center font-semibold text-red-600 transition-colors hover:bg-red-50"
 								>
 									Board Demo
