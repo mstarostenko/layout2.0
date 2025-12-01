@@ -89,8 +89,6 @@ export function createAddItemDiff(text: string, listId: string): TodoDiff {
 		itemId,
 		before: null,
 		after: {
-			id: itemId,
-			listId,
 			text,
 			completed: false,
 			order: Date.now(), // Use timestamp for ordering
@@ -149,8 +147,6 @@ export function createDeleteItemDiff(item: TodoItem): TodoDiff {
 	return {
 		itemId: item.id,
 		before: {
-			id: item.id,
-			listId: item.listId,
 			text: item.text,
 			completed: item.completed,
 			order: item.order,

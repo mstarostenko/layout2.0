@@ -9,6 +9,10 @@ export default [
 	route("demo/queue/todolist", "./routes/demo/queue/todolist.tsx"),
 	route("demo/queue/board/:boardId", "./routes/demo/queue/board.$boardId.tsx"),
 
+	// Approach 3: useOptimistic + Event Handler
+	route("demo/use-opt/handler/todolist", "./routes/demo/use-opt/handler/todolist.tsx"),
+	route("demo/use-opt/handler/board/:boardId", "./routes/demo/use-opt/handler/board.$boardId.tsx"),
+
 	// Other routes (add as needed)
 	route("use-optimistic-queue/:boardId", "./routes/use-optimistic-queue.$boardId.tsx"),
 

@@ -1,0 +1,122 @@
+# GraphQL Schema for TodoList System
+
+# ====================
+# Core Types
+# ====================
+
+"""
+A single todo item
+"""
+type TodoItem {
+	id: ID!
+	listId: ID!
+	text: String!
+	completed: Boolean!
+	order: Float!
+	createdAt: String!
+}
+
+"""
+The todo list with version for optimistic concurrency control
+"""
+type TodoList {
+	id: ID!
+	version: Int!
+	items: [TodoItem!]!
+	updatedAt: String!
+	updatedBy: String!
+}
+
+"""
+Partial todo item data for diff operations
+Contains only the fields that changed
+"""
+type TodoItemDiffData {
+	text: String
+	completed: Boolean
+	order: Float
+	createdAt: String
+}
+
+"""
+Represents a single diff operation on a todo item
+"""
+type TodoDiff {
+	itemId: String!
+	before: TodoItemDiffData
+	after: TodoItemDiffData
+	operationType: String!
+}
+
+"""
+Response from applying a diff mutation
+Returns updated list on both success and conflict
+"""
+type ApplyTodoDiffResponse {
+	ok: Boolean!
+	latestVersion: Int
+	latestList: TodoList
+	latestHistory: [TodoDiff!]
+}
+
+# ====================
+# Input Types
+# ====================
+
+"""
+Input for partial todo item data in diff operations
+"""
+input TodoItemDiffDataInput {
+	text: String
+	completed: Boolean
+	order: Float
+	createdAt: String
+}
+
+"""
+Input for a todo item diff operation
+"""
+input TodoDiffInput {
+	itemId: String!
+	before: TodoItemDiffDataInput
+	after: TodoItemDiffDataInput
+	operationType: String!
+}
+
+"""
+Input for applying a diff to the todo list
+"""
+input ApplyTodoDiffInput {
+	listId: ID!
+	version: Int!
+	diff: TodoDiffInput!
+}
+
+# ====================
+# Queries
+# ====================
+
+type Query {
+	"""
+	Get todo list by ID
+	"""
+	todoList(id: ID!): TodoList!
+
+	"""
+	Get history for a todo list (last 50 operations)
+	"""
+	todoListHistory(id: ID!): [TodoDiff!]!
+}
+
+# ====================
+# Mutations
+# ====================
+
+type Mutation {
+	"""
+	Apply a diff to the todo list
+	Uses optimistic concurrency control via version field
+	Returns conflict information if version mismatch occurs
+	"""
+	applyTodoDiff(input: ApplyTodoDiffInput!): ApplyTodoDiffResponse!
+}

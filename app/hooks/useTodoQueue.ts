@@ -22,7 +22,7 @@ import {
 	createEditTextDiff,
 	createToggleCompleteDiff,
 } from "~/utils/todo-diff"
-import { applyTodoDiffMutation, getTodoListQuery } from "~/todolist-api/api"
+import { applyTodoDiffMutation } from "~/todolist-api/api"
 
 /* ============================================================================
    TYPES
@@ -43,6 +43,7 @@ interface QueuedOperation {
  */
 interface UseTodoQueueOptions {
 	listId: string
+	initialList: TodoList
 	onConflict?: (serverList: TodoList, serverHistory: TodoDiff[]) => void
 }
 
@@ -63,10 +64,7 @@ interface UseTodoQueueOptions {
  * @param options.onConflict - Callback when server rejects optimistic update
  * @returns List state and operations
  */
-export function useTodoQueue({ listId, onConflict }: UseTodoQueueOptions) {
-	// Get initial data
-	const initialList = getTodoListQuery(listId)
-
+export function useTodoQueue({ listId, initialList, onConflict }: UseTodoQueueOptions) {
 	// Server state (source of truth)
 	const [list, setList] = useState<TodoList>(initialList)
 

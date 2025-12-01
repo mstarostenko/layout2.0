@@ -4,6 +4,7 @@ import { ApolloDriver, ApolloDriverConfig } from '@nestjs/apollo';
 import { ApolloServerPluginLandingPageLocalDefault } from '@apollo/server/plugin/landingPage/default';
 import { join } from 'path';
 import { BoardModule } from './board/board.module';
+import { TodoListModule } from './todolist/todolist.module';
 
 @Module({
   imports: [
@@ -22,6 +23,7 @@ import { BoardModule } from './board/board.module';
       plugins: [ApolloServerPluginLandingPageLocalDefault()],
     }),
     BoardModule,
+    TodoListModule,
   ],
 })
 export class AppModule {}

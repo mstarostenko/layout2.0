@@ -59,6 +59,26 @@ export class ApplyDiffInput {
     diff: TileDiffInput;
 }
 
+export class TodoItemDiffDataInput {
+    text?: Nullable<string>;
+    completed?: Nullable<boolean>;
+    order?: Nullable<number>;
+    createdAt?: Nullable<string>;
+}
+
+export class TodoDiffInput {
+    itemId: string;
+    before?: Nullable<TodoItemDiffDataInput>;
+    after?: Nullable<TodoItemDiffDataInput>;
+    operationType: string;
+}
+
+export class ApplyTodoDiffInput {
+    listId: string;
+    version: number;
+    diff: TodoDiffInput;
+}
+
 export class Position {
     x: number;
     y: number;
@@ -134,6 +154,10 @@ export class DiffMutationResponse {
 
 export abstract class IQuery {
     abstract imprint(id: string): Imprint | Promise<Imprint>;
+
+    abstract todoList(id: string): TodoList | Promise<TodoList>;
+
+    abstract todoListHistory(id: string): TodoDiff[] | Promise<TodoDiff[]>;
 }
 
 export abstract class IMutation {
@@ -144,6 +168,46 @@ export abstract class IMutation {
     abstract swapTiles(input: SwapTilesInput): BoardOperationResult | Promise<BoardOperationResult>;
 
     abstract applyDiff(input: ApplyDiffInput): DiffMutationResponse | Promise<DiffMutationResponse>;
+
+    abstract applyTodoDiff(input: ApplyTodoDiffInput): ApplyTodoDiffResponse | Promise<ApplyTodoDiffResponse>;
+}
+
+export class TodoItem {
+    id: string;
+    listId: string;
+    text: string;
+    completed: boolean;
+    order: number;
+    createdAt: string;
+}
+
+export class TodoList {
+    id: string;
+    version: number;
+    items: TodoItem[];
+    updatedAt: string;
+    updatedBy: string;
+}
+
+export class TodoItemDiffData {
+    text?: Nullable<string>;
+    completed?: Nullable<boolean>;
+    order?: Nullable<number>;
+    createdAt?: Nullable<string>;
+}
+
+export class TodoDiff {
+    itemId: string;
+    before?: Nullable<TodoItemDiffData>;
+    after?: Nullable<TodoItemDiffData>;
+    operationType: string;
+}
+
+export class ApplyTodoDiffResponse {
+    ok: boolean;
+    latestVersion?: Nullable<number>;
+    latestList?: Nullable<TodoList>;
+    latestHistory?: Nullable<TodoDiff[]>;
 }
 
 type Nullable<T> = T | null;

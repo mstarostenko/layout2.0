@@ -12,9 +12,12 @@
  */
 
 import { useState } from "react"
+import { useLoaderData } from "react-router"
 import { TodoListView } from "~/components/todo/TodoListView"
 import { ConflictToast } from "~/components/shared/ConflictToast"
 import { useTodoQueue } from "~/hooks/useTodoQueue"
+import { getTodoListQuery } from "~/todolist-api/api"
+import type { TodoList } from "~/types/todo"
 
 export function meta() {
 	return [
@@ -23,7 +26,13 @@ export function meta() {
 	]
 }
 
+export async function loader() {
+	const list = await getTodoListQuery("demo-list")
+	return { list }
+}
+
 export default function QueueTodoListRoute() {
+	const { list: initialList } = useLoaderData<typeof loader>()
 	const [showConflict, setShowConflict] = useState(false)
 
 	const {
@@ -40,9 +49,9 @@ export default function QueueTodoListRoute() {
 		conflictMessage,
 	} = useTodoQueue({
 		listId: "demo-list",
+		initialList,
 		onConflict: () => {
 			setShowConflict(true)
-			// Auto-hide after 5 seconds
 			setTimeout(() => setShowConflict(false), 5000)
 		},
 	})
