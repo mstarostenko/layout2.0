@@ -1,7 +1,7 @@
 /**
  * Demo Showcase - Concurrent Optimistic UI Approaches
  *
- * Navigation page for 5 different implementations of optimistic UI patterns.
+ * Navigation page for 6 different implementations of optimistic UI patterns.
  * Each approach is demonstrated with both Board (complex) and TodoList (simple) versions.
  */
 
@@ -10,7 +10,7 @@ import { Link } from "react-router"
 export function meta() {
 	return [
 		{ title: "Concurrent Optimistic UI Demo | Layout" },
-		{ name: "description", content: "Showcase of 5 different optimistic UI patterns" },
+		{ name: "description", content: "Showcase of 6 different optimistic UI patterns" },
 	]
 }
 
@@ -24,7 +24,7 @@ export default function DemoIndexRoute() {
 						Concurrent Optimistic UI Demo
 					</h1>
 					<p className="mx-auto max-w-2xl text-gray-600 text-lg">
-						5 different approaches to implementing optimistic UI updates with conflict
+						6 different approaches to implementing optimistic UI updates with conflict
 						resolution. Each demonstrated with both a complex Board feature and a simple
 						TodoList.
 					</p>
@@ -201,6 +201,120 @@ export default function DemoIndexRoute() {
 								useOptimistic. Manual startTransition wrapper required for proper React
 								behavior.
 							</div>
+							<details className="mb-4 rounded bg-yellow-50 p-4 text-gray-800 text-sm">
+								<summary className="cursor-pointer font-semibold text-yellow-900">
+									⚠️ Caution: Approach 1 vs 3 - Version Conflict Issue
+								</summary>
+								<div className="mt-3 space-y-3">
+									<div>
+										<strong className="text-yellow-900">
+											Detailed Analysis of Approach 1 (Queue)
+										</strong>
+										<p className="mt-2">
+											No, the second operation is <strong>NOT</strong> sent to the server
+											immediately! It waits in the queue.
+										</p>
+									</div>
+
+									<div>
+										<strong className="text-yellow-900">Step-by-step scenario:</strong>
+										<pre className="mt-2 overflow-x-auto rounded bg-yellow-100 p-3 font-mono text-xs">
+											{`// Step 1: User adds first task
+enqueueOperation(diff1)
+// queue = [{ id: "op-1", diff: diff1, status: "PENDING" }]
+// isProcessing = false
+
+// useEffect triggers -> finds PENDING operation
+// Calls processOperation(op-1)
+// isProcessing = true
+// queue = [{ id: "op-1", diff: diff1, status: "PROCESSING" }]
+// Request sent to server with version=1
+
+// Step 2: User IMMEDIATELY adds second task (server hasn't responded yet!)
+enqueueOperation(diff2)
+// queue = [
+//   { id: "op-1", diff: diff1, status: "PROCESSING" },
+//   { id: "op-2", diff: diff2, status: "PENDING" }  ⬅️ Added to queue
+// ]
+
+// useEffect triggers again, but:
+if (isProcessing || pendingOps.length === 0) {
+  return  // ⚠️ EXIT! isProcessing = true
+}
+// ❌ processOperation(op-2) IS NOT CALLED!
+
+// Step 3: Server responds to first request
+// response.ok = true, latestVersion = 2
+setImprint(response.latestImprint) // ✅ Version updated to 2!
+setQueue(prev => prev.filter(op => op.id !== "op-1")) // Remove op-1
+setIsProcessing(false) // ✅ Unblocked
+
+// queue = [{ id: "op-2", diff: diff2, status: "PENDING" }]
+// isProcessing = false
+
+// Step 4: useEffect triggers AGAIN (dependency [queue, isProcessing])
+// Now isProcessing = false, there's a PENDING operation
+processOperation(op-2)
+// Request sent to server with version=2 ✅ CORRECT VERSION!`}
+										</pre>
+									</div>
+
+									<div>
+										<strong className="text-yellow-900">Key Points:</strong>
+										<ol className="ml-4 mt-2 list-decimal space-y-1">
+											<li>
+												<strong>Second operation waits in queue</strong> - Operation 2 is NOT
+												sent to server. It stays in queue array with "PENDING" status
+											</li>
+											<li>
+												<strong>useEffect blocks processing</strong> - The{" "}
+												<code className="rounded bg-yellow-100 px-1">
+													if (isProcessing) return
+												</code>{" "}
+												guard prevents new operations from starting
+											</li>
+											<li>
+												<strong>Sequential execution</strong> - Operation 1: sent with
+												version=1 → WAIT for server response → Server returns version=2 →
+												ONLY THEN operation 2 is sent with version=2
+											</li>
+										</ol>
+									</div>
+
+									<div>
+										<strong className="text-yellow-900">Visual representation:</strong>
+										<pre className="mt-2 overflow-x-auto rounded bg-yellow-100 p-3 font-mono text-xs">
+											{`User Action 1 ─────► [QUEUE] ─────► Server (v=1)
+                      │                 │
+User Action 2 ──► [PENDING]            │
+                      │                 │
+                      │             Response (v=2)
+                      │                 │
+                      └────► Server (v=2) ✅`}
+										</pre>
+									</div>
+
+									<div className="rounded-lg border-2 border-red-300 bg-red-50 p-3">
+										<strong className="text-red-900">
+											What's the difference from Approach 3 without queue?
+										</strong>
+										<p className="mt-2 text-red-800">
+											<strong>Approach 3 (without blocking):</strong> Both operations are{" "}
+											<strong>immediately sent to server</strong> with the same version,
+											because <code className="rounded bg-red-100 px-1">list.version</code>{" "}
+											hasn't been updated in the closure yet!
+										</p>
+										<pre className="mt-2 overflow-x-auto rounded bg-red-100 p-3 font-mono text-xs text-red-900">
+											{`User Action 1 ────► Server (v=1, captured in closure)
+                        │
+User Action 2 ────► Server (v=1, captured in closure) ❌ CONFLICT!
+                        │           │
+                    Response v=2    │
+                                Response "conflict" ❌`}
+										</pre>
+									</div>
+								</div>
+							</details>
 							<div className="flex gap-3">
 								<Link
 									to="/demo/use-opt/handler/todolist"
@@ -218,11 +332,63 @@ export default function DemoIndexRoute() {
 						</div>
 					</div>
 
-					{/* Approach 4: RR Action */}
+					{/* Approach 4: useOptimistic + Queue (Hybrid) */}
+					<div className="overflow-hidden rounded-lg bg-white shadow-md">
+						<div className="bg-gradient-to-r from-indigo-500 to-indigo-600 p-6 text-white">
+							<div className="mb-2 font-bold text-2xl">
+								4. useOptimistic + Queue (Hybrid)
+							</div>
+							<div className="text-indigo-100">
+								Best of both worlds: instant feedback + no conflicts
+							</div>
+						</div>
+						<div className="p-6">
+							<div className="mb-4 grid gap-4 md:grid-cols-2">
+								<div>
+									<div className="mb-2 font-semibold text-gray-900">✅ Pros</div>
+									<ul className="space-y-1 text-gray-700 text-sm">
+										<li>• Instant UI feedback</li>
+										<li>• No blocking (non-blocking UI)</li>
+										<li>• No version conflicts</li>
+										<li>• Clean React 19 API</li>
+									</ul>
+								</div>
+								<div>
+									<div className="mb-2 font-semibold text-gray-900">❌ Cons</div>
+									<ul className="space-y-1 text-gray-700 text-sm">
+										<li>• More complex than pure handler</li>
+										<li>• Queue overhead</li>
+										<li>• Additional state management</li>
+									</ul>
+								</div>
+							</div>
+							<div className="mb-4 rounded bg-gray-50 p-4 text-gray-700 text-sm">
+								<strong>Pattern:</strong> React 19's useOptimistic combined with internal
+								operation queue for sequential execution. Provides instant feedback while
+								preventing version conflicts through queued execution.
+							</div>
+							<div className="flex gap-3">
+								<Link
+									to="/demo/use-opt/queue/todolist"
+									className="flex-1 rounded-lg bg-indigo-500 px-6 py-3 text-center font-semibold text-white transition-colors hover:bg-indigo-600"
+								>
+									TodoList Demo
+								</Link>
+								<Link
+									to="/demo/use-opt/queue/board/board-1"
+									className="flex-1 rounded-lg border-2 border-indigo-500 px-6 py-3 text-center font-semibold text-indigo-600 transition-colors hover:bg-indigo-50"
+								>
+									Board Demo
+								</Link>
+							</div>
+						</div>
+					</div>
+
+					{/* Approach 5: RR Action */}
 					<div className="overflow-hidden rounded-lg bg-white shadow-md">
 						<div className="bg-gradient-to-r from-orange-500 to-orange-600 p-6 text-white">
 							<div className="mb-2 font-bold text-2xl">
-								4. useOptimistic + React Router Actions
+								5. useOptimistic + React Router Actions
 							</div>
 							<div className="text-orange-100">
 								React Router idioms with useOptimistic
@@ -269,11 +435,11 @@ export default function DemoIndexRoute() {
 						</div>
 					</div>
 
-					{/* Approach 5: Pending UI */}
+					{/* Approach 6: Pending UI */}
 					<div className="overflow-hidden rounded-lg bg-white shadow-md">
 						<div className="bg-gradient-to-r from-red-500 to-red-600 p-6 text-white">
 							<div className="mb-2 font-bold text-2xl">
-								5. Remix Pending UI (No Optimistic Updates)
+								6. Remix Pending UI (No Optimistic Updates)
 							</div>
 							<div className="text-red-100">
 								Fetcher + Navigation patterns with pending indicators
@@ -375,11 +541,21 @@ export default function DemoIndexRoute() {
 										Event-driven UIs, drag-and-drop
 									</td>
 									<td className="px-6 py-4 text-gray-700 text-sm">Low</td>
+									<td className="px-6 py-4 text-gray-700 text-sm">⭐⭐⭐⭐</td>
+								</tr>
+								<tr>
+									<td className="whitespace-nowrap px-6 py-4 font-medium text-gray-900 text-sm">
+										4. Hybrid (useOpt + Queue)
+									</td>
+									<td className="px-6 py-4 text-gray-700 text-sm">
+										Concurrent ops, no conflicts needed
+									</td>
+									<td className="px-6 py-4 text-gray-700 text-sm">Medium</td>
 									<td className="px-6 py-4 text-gray-700 text-sm">⭐⭐⭐⭐⭐</td>
 								</tr>
 								<tr>
 									<td className="whitespace-nowrap px-6 py-4 font-medium text-gray-900 text-sm">
-										4. RR Action
+										5. RR Action
 									</td>
 									<td className="px-6 py-4 text-gray-700 text-sm">
 										React Router apps, type safety
@@ -389,7 +565,7 @@ export default function DemoIndexRoute() {
 								</tr>
 								<tr>
 									<td className="whitespace-nowrap px-6 py-4 font-medium text-gray-900 text-sm">
-										5. Pending UI
+										6. Pending UI
 									</td>
 									<td className="px-6 py-4 text-gray-700 text-sm">
 										Simple apps, minimal complexity
