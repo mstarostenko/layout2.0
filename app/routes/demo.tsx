@@ -149,6 +149,60 @@ export default function DemoIndexRoute() {
 								<strong>Pattern:</strong> Form submissions trigger optimistic updates via
 								useOptimistic. React handles transitions automatically with form actions.
 							</div>
+							<details className="mb-4 rounded bg-yellow-50 p-4 text-gray-800 text-sm">
+								<summary className="cursor-pointer font-semibold text-yellow-900">
+									⚠️ Caution: Same Version Conflict Issue as Approach 3
+								</summary>
+								<div className="mt-3 space-y-3">
+									<div>
+										<p className="mt-2">
+											This approach has the <strong>same version conflict problem</strong> as
+											Approach 3 (Handler) when multiple form submissions happen quickly.
+										</p>
+									</div>
+
+									<div className="rounded-lg border-2 border-red-300 bg-red-50 p-3">
+										<strong className="text-red-900">Problem:</strong>
+										<p className="mt-2 text-red-800">
+											When you submit multiple forms rapidly (e.g., add two tasks quickly),
+											both form actions capture the same{" "}
+											<code className="rounded bg-red-100 px-1">list.version</code> in their
+											closure before the first server response updates it.
+										</p>
+										<pre className="mt-2 overflow-x-auto rounded bg-red-100 p-3 font-mono text-xs text-red-900">
+											{`Form Submit 1 ────► Server (v=1, captured in closure)
+                        │
+Form Submit 2 ────► Server (v=1, captured in closure) ❌ CONFLICT!
+                        │           │
+                    Response v=2    │
+                                Response "conflict" ❌`}
+										</pre>
+										<p className="mt-2 text-red-800">
+											<strong>Result:</strong> Second operation receives a version conflict
+											error because the server expects version 2, not version 1.
+										</p>
+									</div>
+
+									<div className="rounded-lg border-2 border-blue-300 bg-blue-50 p-3">
+										<strong className="text-blue-900">Why Approach 1 (Queue) works:</strong>
+										<p className="mt-2 text-blue-800">
+											The queue approach prevents this by using{" "}
+											<code className="rounded bg-blue-100 px-1">isProcessing</code> flag.
+											Second operation <strong>waits in queue</strong> until first completes
+											and version updates.
+										</p>
+									</div>
+
+									<div className="rounded-lg border-2 border-gray-300 bg-gray-50 p-3">
+										<strong className="text-gray-900">Trade-off:</strong>
+										<p className="mt-2 text-gray-700">
+											This is an inherent limitation of form-based and event-handler approaches
+											without queuing. It demonstrates that not all patterns work perfectly in
+											all scenarios - architectural decisions involve trade-offs.
+										</p>
+									</div>
+								</div>
+							</details>
 							<div className="flex gap-3">
 								<Link
 									to="/demo/use-opt/in-form/todolist"
