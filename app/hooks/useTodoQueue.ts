@@ -85,6 +85,14 @@ export function useTodoQueue({ listId, initialList, onConflict }: UseTodoQueueOp
 	// This ensures processOperation always uses the most recent version
 	const latestVersionRef = React.useRef(initialList.version)
 
+	// Track which operation is currently being processed (synchronous guard)
+	// This prevents race conditions where useEffect fires before state updates commit
+	const processingOpRef = React.useRef<string | null>(null)
+
+	// Track last processed response to prevent double-processing same fetcher.data
+	// fetcher.data persists between operations, so we need to deduplicate
+	const lastProcessedResponseRef = React.useRef<string | null>(null)
+
 	// Compute optimistic state by applying all pending queue diffs
 	// This runs on every render when queue changes
 	const optimisticList = React.useMemo(() => {
@@ -110,25 +118,47 @@ export function useTodoQueue({ listId, initialList, onConflict }: UseTodoQueueOp
 	======================================================================== */
 
 	/**
-	 * Queue processor - runs whenever queue or isProcessing changes
+	 * Queue processor - runs whenever queue changes
 	 * Picks up the first PENDING operation and processes it
 	 *
-	 * CRITICAL: Only runs when fetcher is idle to prevent race conditions
+	 * CRITICAL: Uses ref guard to prevent race conditions from React state batching
 	 */
 	useEffect(() => {
 		const pendingOps = queue.filter((op) => op.status === "PENDING")
 
-		// Don't process if already processing or no pending ops
-		if (isProcessing || pendingOps.length === 0) {
+		// biome-ignore lint/suspicious/noConsole: Debug logging
+		console.log("[Queue Processor] Effect fired:", {
+			pendingCount: pendingOps.length,
+			isProcessing,
+			processingOpRef: processingOpRef.current,
+			queueLength: queue.length,
+			fetcherState: fetcher.state,
+		})
+
+		// Check ref guard FIRST (synchronous!) before any other checks
+		// This prevents double-processing when fetcher.submit() triggers re-render
+		if (processingOpRef.current !== null) {
+			// biome-ignore lint/suspicious/noConsole: Debug logging
+			console.log("[Queue Processor] BLOCKED by ref guard:", processingOpRef.current)
 			return
 		}
 
-		// Check if there's already a PROCESSING operation
-		// This prevents double-processing before fetcher.state updates
-		const hasProcessing = queue.some((op) => op.status === "PROCESSING")
-		if (hasProcessing) {
+		// Don't process if no pending ops
+		if (pendingOps.length === 0) {
 			return
 		}
+
+		// Don't process if already processing
+		if (isProcessing) {
+			return
+		}
+
+		// Mark as processing IMMEDIATELY in ref (synchronous!)
+		// This MUST be set BEFORE calling processOperation
+		processingOpRef.current = pendingOps[0].id
+
+		// biome-ignore lint/suspicious/noConsole: Debug logging
+		console.log("[Queue Processor] Setting ref guard:", pendingOps[0].id)
 
 		// Process first pending operation
 		processOperation(pendingOps[0])
@@ -199,10 +229,40 @@ export function useTodoQueue({ listId, initialList, onConflict }: UseTodoQueueOp
 		const response = fetcher.data
 		const processingOp = queue.find((op) => op.status === "PROCESSING")
 
-		if (!processingOp) {
-			// No operation in flight - this is stale data, ignore
+		// Generate unique identifier for this response
+		// This prevents processing the same fetcher.data multiple times
+		const responseId = `${processingOp?.id || "none"}-${response?.ok}-${response?.latestList?.version}`
+
+		// biome-ignore lint/suspicious/noConsole: Debug logging
+		console.log("[Response Watcher] Fired:", {
+			fetcherState: fetcher.state,
+			hasData: !!fetcher.data,
+			processingOp: processingOp?.id || null,
+			responseOk: response?.ok,
+			responseVersion: response?.latestList?.version,
+			currentRefVersion: latestVersionRef.current,
+			responseId,
+			lastProcessedId: lastProcessedResponseRef.current,
+		})
+
+		// Check if we already processed this response
+		if (lastProcessedResponseRef.current === responseId) {
+			// biome-ignore lint/suspicious/noConsole: Debug logging
+			console.warn(
+				"[Response Watcher] DUPLICATE - already processed this response, ignoring",
+			)
 			return
 		}
+
+		if (!processingOp) {
+			// No operation in flight - this is stale data, ignore
+			// biome-ignore lint/suspicious/noConsole: Debug logging
+			console.warn("[Response Watcher] STALE DATA - no processing op, ignoring response")
+			return
+		}
+
+		// Mark this response as processed
+		lastProcessedResponseRef.current = responseId
 
 		// Check for invalid response (should have 'ok' field)
 		if (typeof response.ok !== "boolean") {
@@ -213,6 +273,11 @@ export function useTodoQueue({ listId, initialList, onConflict }: UseTodoQueueOp
 			setQueue([])
 			setConflictMessage("Network error. Please try again.")
 			setTimeout(() => setConflictMessage(null), 5000)
+
+			// Clear processing ref on error (allow next operation)
+			// biome-ignore lint/suspicious/noConsole: Debug logging
+			console.log("[Queue Processor] Clearing ref (ERROR)")
+			processingOpRef.current = null
 			return
 		}
 
@@ -223,8 +288,26 @@ export function useTodoQueue({ listId, initialList, onConflict }: UseTodoQueueOp
 				operationId: processingOp.id,
 				oldVersion: latestVersionRef.current,
 				newVersion: response.latestList?.version,
+				latestVersion: response.latestVersion,
 				remainingQueue: queue.length - 1,
 			})
+
+			// CRITICAL CHECK: Verify version actually incremented
+			if (
+				response.latestList &&
+				response.latestList.version <= latestVersionRef.current
+			) {
+				// biome-ignore lint/suspicious/noConsole: Error logging
+				console.error(
+					"[useTodoQueue] VERSION DID NOT INCREMENT!",
+					{
+						expected: latestVersionRef.current + 1,
+						received: response.latestList.version,
+						operationId: processingOp.id,
+						diffType: processingOp.diff.operationType,
+					},
+				)
+			}
 
 			// Update server state with new version
 			if (response.latestList) {
@@ -235,6 +318,11 @@ export function useTodoQueue({ listId, initialList, onConflict }: UseTodoQueueOp
 
 			// Remove operation from queue
 			setQueue((prev) => prev.filter((op) => op.id !== processingOp.id))
+
+			// Clear processing ref (allow next operation)
+			// biome-ignore lint/suspicious/noConsole: Debug logging
+			console.log("[Queue Processor] Clearing ref (SUCCESS)")
+			processingOpRef.current = null
 		}
 		// CONFLICT PATH
 		else {
@@ -255,8 +343,16 @@ export function useTodoQueue({ listId, initialList, onConflict }: UseTodoQueueOp
 				// Other failure - clear queue
 				setQueue([])
 			}
+
+			// Clear processing ref on conflict (allow retry)
+			// biome-ignore lint/suspicious/noConsole: Debug logging
+			console.log("[Queue Processor] Clearing ref (CONFLICT)")
+			processingOpRef.current = null
 		}
-	}, [fetcher.state, fetcher.data, queue])
+		// NOTE: Explicitly NOT depending on 'queue' to avoid re-running on every queue change
+		// We only care about fetcher state changes and processingOp is found from current queue
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [fetcher.state, fetcher.data])
 
 	/* ========================================================================
 	   CONFLICT RESOLUTION

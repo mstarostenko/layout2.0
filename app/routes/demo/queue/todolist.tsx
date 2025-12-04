@@ -65,30 +65,38 @@ export async function action({ request }: { request: Request }) {
 
 	const input = JSON.parse(inputJson) as ApplyTodoDiffInput
 
+	// biome-ignore lint/suspicious/noConsole: Debug logging
+	console.log("[BFF Action] Received request:", {
+		diffType: input.diff.operationType,
+		version: input.version,
+		itemId: input.diff.itemId,
+	})
+
 	// Call GraphQL API directly (no intermediate API layer)
 	const response = await graphqlRequest<ApplyTodoDiffMutationResponse>(
 		APPLY_TODO_DIFF_MUTATION,
 		{ input },
 	)
 
+	// biome-ignore lint/suspicious/noConsole: Debug logging
+	console.log("[BFF Action] GraphQL response:", {
+		ok: response.applyTodoDiff.ok,
+		latestVersion: response.applyTodoDiff.latestVersion,
+		listVersion: response.applyTodoDiff.latestList?.version,
+	})
+
 	return response.applyTodoDiff
 }
 
 /**
- * Disable automatic revalidation to prevent loader from overwriting optimistic state
+ * Disable automatic revalidation completely
  *
- * Only revalidate on conflicts when we need fresh server data.
- * For successful operations, the hook updates state from action response.
+ * The hook manages all state updates from action responses directly.
+ * Even on conflicts, action response contains complete data (latestList + latestHistory),
+ * so there's no need to revalidate loader - it would create redundant server roundtrip.
  */
-export const shouldRevalidate: ShouldRevalidateFunction = ({ actionResult }) => {
-	if (!actionResult) return false
-
-	// Revalidate only on conflict
-	if (actionResult.ok === false && actionResult.latestList) {
-		return true
-	}
-
-	// Don't revalidate on success - hook updates state from action response
+export const shouldRevalidate: ShouldRevalidateFunction = () => {
+	// Never revalidate - hook manages state from action responses
 	return false
 }
 

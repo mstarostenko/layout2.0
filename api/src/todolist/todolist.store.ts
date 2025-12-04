@@ -171,6 +171,10 @@ export class TodoListStore {
       updatedAt: new Date().toISOString(),
     };
 
+    console.log(
+      `[applyDiffToList] ${diff.operationType} on item ${diff.itemId}: v${list.version} -> v${newList.version}`,
+    );
+
     // Handle delete operation
     if (diff.after === null) {
       return {
