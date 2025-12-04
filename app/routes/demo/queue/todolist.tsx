@@ -13,11 +13,14 @@
 
 import { useState } from "react"
 import { useLoaderData } from "react-router"
+import type { ShouldRevalidateFunction } from "react-router"
 import { TodoListView } from "~/components/todo/TodoListView"
 import { ConflictToast } from "~/components/shared/ConflictToast"
 import { useTodoQueue } from "~/hooks/useTodoQueue"
 import { getTodoListQuery } from "~/todolist-api/api"
-import type { TodoList } from "~/types/todo"
+import { graphqlRequest } from "~/server/graphql"
+import { APPLY_TODO_DIFF_MUTATION } from "~/graphql/queries"
+import type { ApplyTodoDiffInput, ApplyTodoDiffResponse, TodoList } from "~/types/todo"
 
 export function meta() {
 	return [
@@ -26,9 +29,67 @@ export function meta() {
 	]
 }
 
+/**
+ * GraphQL mutation response wrapper
+ */
+interface ApplyTodoDiffMutationResponse {
+	applyTodoDiff: ApplyTodoDiffResponse
+}
+
+/**
+ * Loader: Fetch initial todo list for SSR
+ */
 export async function loader() {
 	const list = await getTodoListQuery("demo-list")
 	return { list }
+}
+
+/**
+ * Action: BFF layer that proxies todo diff mutations to GraphQL API
+ *
+ * This implements the Client→BFF→API pattern:
+ * - Client hook calls this action via useFetcher
+ * - Action validates input and calls GraphQL API directly
+ * - Returns response with conflict handling
+ */
+export async function action({ request }: { request: Request }) {
+	const formData = await request.formData()
+	const inputJson = formData.get("input")
+
+	if (typeof inputJson !== "string") {
+		return new Response(JSON.stringify({ ok: false, error: "Invalid input" }), {
+			status: 400,
+			headers: { "Content-Type": "application/json" },
+		})
+	}
+
+	const input = JSON.parse(inputJson) as ApplyTodoDiffInput
+
+	// Call GraphQL API directly (no intermediate API layer)
+	const response = await graphqlRequest<ApplyTodoDiffMutationResponse>(
+		APPLY_TODO_DIFF_MUTATION,
+		{ input },
+	)
+
+	return response.applyTodoDiff
+}
+
+/**
+ * Disable automatic revalidation to prevent loader from overwriting optimistic state
+ *
+ * Only revalidate on conflicts when we need fresh server data.
+ * For successful operations, the hook updates state from action response.
+ */
+export const shouldRevalidate: ShouldRevalidateFunction = ({ actionResult }) => {
+	if (!actionResult) return false
+
+	// Revalidate only on conflict
+	if (actionResult.ok === false && actionResult.latestList) {
+		return true
+	}
+
+	// Don't revalidate on success - hook updates state from action response
+	return false
 }
 
 export default function QueueTodoListRoute() {

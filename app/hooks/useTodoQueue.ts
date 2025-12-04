@@ -13,7 +13,8 @@
  */
 
 import React, { useEffect, useState } from "react"
-import type { TodoDiff, TodoList } from "~/types/todo"
+import { useFetcher } from "react-router"
+import type { TodoDiff, TodoList, ApplyTodoDiffInput } from "~/types/todo"
 import { useTodoHistory } from "./useTodoHistory"
 import {
 	applyTodoDiff,
@@ -22,7 +23,7 @@ import {
 	createEditTextDiff,
 	createToggleCompleteDiff,
 } from "~/utils/todo-diff"
-import { applyTodoDiffMutation } from "~/todolist-api/api"
+import type { action } from "~/routes/demo/queue/todolist"
 
 /* ============================================================================
    TYPES
@@ -65,17 +66,24 @@ interface UseTodoQueueOptions {
  * @returns List state and operations
  */
 export function useTodoQueue({ listId, initialList, onConflict }: UseTodoQueueOptions) {
+	// Fetcher for BFF communication (Client→BFF→API)
+	const fetcher = useFetcher<typeof action>()
+
 	// Server state (source of truth)
 	const [list, setList] = useState<TodoList>(initialList)
 
 	// Operation queue (FIFO)
 	const [queue, setQueue] = useState<QueuedOperation[]>([])
 
-	// Processing flag (prevents concurrent processing)
-	const [isProcessing, setIsProcessing] = useState(false)
+	// Processing flag (derived from fetcher state)
+	const isProcessing = fetcher.state !== "idle"
 
 	// Conflict message for UI
 	const [conflictMessage, setConflictMessage] = useState<string | null>(null)
+
+	// Track latest version synchronously to avoid stale closure issues
+	// This ensures processOperation always uses the most recent version
+	const latestVersionRef = React.useRef(initialList.version)
 
 	// Compute optimistic state by applying all pending queue diffs
 	// This runs on every render when queue changes
@@ -104,12 +112,21 @@ export function useTodoQueue({ listId, initialList, onConflict }: UseTodoQueueOp
 	/**
 	 * Queue processor - runs whenever queue or isProcessing changes
 	 * Picks up the first PENDING operation and processes it
+	 *
+	 * CRITICAL: Only runs when fetcher is idle to prevent race conditions
 	 */
 	useEffect(() => {
 		const pendingOps = queue.filter((op) => op.status === "PENDING")
 
 		// Don't process if already processing or no pending ops
 		if (isProcessing || pendingOps.length === 0) {
+			return
+		}
+
+		// Check if there's already a PROCESSING operation
+		// This prevents double-processing before fetcher.state updates
+		const hasProcessing = queue.some((op) => op.status === "PROCESSING")
+		if (hasProcessing) {
 			return
 		}
 
@@ -123,13 +140,13 @@ export function useTodoQueue({ listId, initialList, onConflict }: UseTodoQueueOp
 
 	/**
 	 * Process a single operation from the queue
-	 * Sends API call and handles success/conflict
+	 * Submits operation to BFF action via fetcher
+	 *
+	 * Response handling is done in separate useEffect watching fetcher.data
 	 *
 	 * @param operation - Operation to process
 	 */
-	const processOperation = async (operation: QueuedOperation) => {
-		setIsProcessing(true)
-
+	const processOperation = (operation: QueuedOperation) => {
 		// Mark operation as PROCESSING in queue
 		setQueue((prev) =>
 			prev.map((op) =>
@@ -137,65 +154,109 @@ export function useTodoQueue({ listId, initialList, onConflict }: UseTodoQueueOp
 			),
 		)
 
-		try {
-			// Call API
-			const response = await applyTodoDiffMutation({
-				listId,
-				version: list.version, // ⚠️ CRITICAL: Use server version!
-				diff: operation.diff,
+		// Build input for action
+		const input: ApplyTodoDiffInput = {
+			listId,
+			version: latestVersionRef.current, // ⚠️ CRITICAL: Use ref to avoid stale closure!
+			diff: operation.diff,
+		}
+
+		// biome-ignore lint/suspicious/noConsole: Debug logging
+		console.log("[useTodoQueue] processOperation:", {
+			operationId: operation.id,
+			diffType: operation.diff.operationType,
+			versionUsed: latestVersionRef.current,
+			listVersion: list.version,
+			queueLength: queue.length,
+		})
+
+		// Create FormData (action expects FormData)
+		const formData = new FormData()
+		formData.append("input", JSON.stringify(input))
+
+		// Submit to BFF action via fetcher (fire-and-forget)
+		fetcher.submit(formData, { method: "POST" })
+
+		// NOTE: Response handling moved to separate useEffect watching fetcher.data
+	}
+
+	/* ========================================================================
+	   RESPONSE WATCHER
+	======================================================================== */
+
+	/**
+	 * Watch for fetcher responses and update state accordingly
+	 *
+	 * This useEffect handles success/conflict/error responses from the BFF action.
+	 * It runs when fetcher transitions to 'idle' state with data.
+	 */
+	useEffect(() => {
+		// Only process when fetcher returns to idle with data
+		if (fetcher.state !== "idle" || !fetcher.data) {
+			return
+		}
+
+		const response = fetcher.data
+		const processingOp = queue.find((op) => op.status === "PROCESSING")
+
+		if (!processingOp) {
+			// No operation in flight - this is stale data, ignore
+			return
+		}
+
+		// Check for invalid response (should have 'ok' field)
+		if (typeof response.ok !== "boolean") {
+			// biome-ignore lint/suspicious/noConsole: Error logging
+			console.error("Invalid response from action:", response)
+
+			// Clear queue on error
+			setQueue([])
+			setConflictMessage("Network error. Please try again.")
+			setTimeout(() => setConflictMessage(null), 5000)
+			return
+		}
+
+		// SUCCESS PATH
+		if (response.ok) {
+			// biome-ignore lint/suspicious/noConsole: Debug logging
+			console.log("[useTodoQueue] SUCCESS response:", {
+				operationId: processingOp.id,
+				oldVersion: latestVersionRef.current,
+				newVersion: response.latestList?.version,
+				remainingQueue: queue.length - 1,
 			})
 
-			// SUCCESS PATH
-			if (response.ok) {
-				// Check if operation is still in queue (might have been cancelled)
-				setQueue((prev) => {
-					const stillInQueue = prev.some((op) => op.id === operation.id)
+			// Update server state with new version
+			if (response.latestList) {
+				setList(response.latestList)
+				// Update ref synchronously to ensure next operation uses correct version
+				latestVersionRef.current = response.latestList.version
+			}
 
-					if (!stillInQueue) {
-						// Operation was cancelled while in flight, ignore the response
-						setIsProcessing(false)
-						return prev
-					}
+			// Remove operation from queue
+			setQueue((prev) => prev.filter((op) => op.id !== processingOp.id))
+		}
+		// CONFLICT PATH
+		else {
+			// biome-ignore lint/suspicious/noConsole: Debug logging
+			console.error("[useTodoQueue] CONFLICT detected:", {
+				operationId: processingOp.id,
+				clientVersion: latestVersionRef.current,
+				serverVersion: response.latestList?.version,
+				queueLength: queue.length,
+			})
 
-					// Operation still in queue, apply the response
-					// Update server state with new version
-					if (response.latestList) {
-						setList(response.latestList)
-					}
-
-					// History was already updated when operation was enqueued
-					// No need to add to history again here
-
-					// Allow next operation
-					setIsProcessing(false)
-
-					// Remove from queue
-					return prev.filter((op) => op.id !== operation.id)
+			if (response.latestList) {
+				handleConflict({
+					latestList: response.latestList,
+					latestHistory: response.latestHistory || [],
 				})
 			} else {
-				// CONFLICT/FAILURE PATH (ok: false)
-				if (response.latestList) {
-					handleConflict({
-						latestList: response.latestList,
-						latestHistory: response.latestHistory || [],
-					})
-				} else {
-					// Other failure without latestList
-					// Clear queue and allow retry
-					setQueue([])
-					setIsProcessing(false)
-				}
+				// Other failure - clear queue
+				setQueue([])
 			}
-		} catch (error) {
-			// EXCEPTION PATH (network error, etc)
-			// biome-ignore lint/suspicious/noConsole: Error logging
-			console.error("Error processing operation:", error)
-
-			// Clear queue and reset
-			setQueue([])
-			setIsProcessing(false)
 		}
-	}
+	}, [fetcher.state, fetcher.data, queue])
 
 	/* ========================================================================
 	   CONFLICT RESOLUTION
@@ -215,6 +276,8 @@ export function useTodoQueue({ listId, initialList, onConflict }: UseTodoQueueOp
 
 		// Reset to server state
 		setList(latestList)
+		// Update ref with server version
+		latestVersionRef.current = latestList.version
 
 		// Reset history
 		historyManager.resetHistory(latestList, latestHistory)
@@ -223,9 +286,6 @@ export function useTodoQueue({ listId, initialList, onConflict }: UseTodoQueueOp
 		setConflictMessage(
 			"List was modified by another user. Your pending changes have been reverted.",
 		)
-
-		// Allow new operations
-		setIsProcessing(false)
 
 		// Notify parent
 		onConflict?.(latestList, latestHistory)
