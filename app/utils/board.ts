@@ -2,17 +2,28 @@
  * Utility functions for board manipulation and validation
  */
 
-import type { Board, Cell, Dimensions, Position, Tile } from "~/types/board"
+import type { Board, Cell, Dimensions, Position, Tile, Row } from "~/types/board"
 import { calculateTileArea } from "~/types/board"
 
 /**
  * Create an empty board with given dimensions
  */
-export function createEmptyBoard(id: string, width: 4 = 4, height = 3): Board {
+export function createEmptyBoard(id: string, width: 4 = 4, initialRowCount = 3): Board {
+	const rows: Row[] = []
 	const cells: Cell[] = []
-	for (let y = 0; y < height; y++) {
+
+	// Create rows with stable IDs and integer order
+	for (let i = 0; i < initialRowCount; i++) {
+		const rowId = `row-${id}-${i}`
+		rows.push({
+			id: rowId,
+			order: i,
+			createdAt: new Date().toISOString(),
+		})
+
+		// Create 4 empty cells for this row
 		for (let x = 0; x < width; x++) {
-			cells.push({ x, y, tile: null })
+			cells.push({ x, rowId, tile: null })
 		}
 	}
 
@@ -20,7 +31,7 @@ export function createEmptyBoard(id: string, width: 4 = 4, height = 3): Board {
 		id,
 		version: 0,
 		width: 4,
-		height,
+		rows,
 		cells,
 		updatedAt: new Date().toISOString(),
 		updatedBy: "system",
@@ -31,31 +42,45 @@ export function createEmptyBoard(id: string, width: 4 = 4, height = 3): Board {
  * Get a cell at specific position
  */
 export function getCellAt(board: Board, position: Position): Cell | undefined {
-	return board.cells.find((cell) => cell.x === position.x && cell.y === position.y)
+	return board.cells.find((cell) => cell.x === position.x && cell.rowId === position.rowId)
 }
 
 /**
  * Check if a position is within board bounds
  */
 export function isPositionValid(board: Board, position: Position): boolean {
-	return position.x >= 0 && position.x < board.width && position.y >= 0 && position.y < board.height
+	const rowExists = board.rows.some((r) => r.id === position.rowId)
+	return position.x >= 0 && position.x < board.width && rowExists
 }
 
 /**
  * Get all cells occupied by a tile
+ * With rowId-based coordinates, this requires knowing the board to get row order
  */
-export function getCellsOccupiedByTile(tile: Tile): Position[] {
+export function getCellsOccupiedByTile(board: Board, tile: Tile): Position[] {
 	if (!tile.position) return []
 
 	const positions: Position[] = []
-	for (let dy = 0; dy < tile.size.height; dy++) {
+
+	// Find the starting row
+	const startRow = board.rows.find((r) => r.id === tile.position!.rowId)
+	if (!startRow) return []
+
+	// Get sorted rows to determine which rows the tile spans
+	const sortedRows = [...board.rows].sort((a, b) => a.order - b.order)
+	const startRowIndex = sortedRows.findIndex((r) => r.id === startRow.id)
+	const rowsToOccupy = sortedRows.slice(startRowIndex, startRowIndex + tile.size.height)
+
+	// Generate positions for all cells
+	for (const row of rowsToOccupy) {
 		for (let dx = 0; dx < tile.size.width; dx++) {
 			positions.push({
 				x: tile.position.x + dx,
-				y: tile.position.y + dy,
+				rowId: row.id,
 			})
 		}
 	}
+
 	return positions
 }
 
@@ -64,28 +89,38 @@ export function getCellsOccupiedByTile(tile: Tile): Position[] {
  * Validates:
  * - Position is within bounds
  * - All required cells are empty
- * - Tile fits within board dimensions
+ * - Tile fits within available rows
  */
 export function canPlaceTile(board: Board, position: Position, size: Dimensions): boolean {
-	// Check if top-left corner is valid
+	// Check if starting position is valid
 	if (!isPositionValid(board, position)) {
 		return false
 	}
 
-	// Check if tile fits within board bounds
-	const bottomRight = {
-		x: position.x + size.width - 1,
-		y: position.y + size.height - 1,
-	}
-
-	if (!isPositionValid(board, bottomRight)) {
+	// Check x bounds (rightmost position)
+	if (position.x + size.width > board.width) {
 		return false
 	}
 
-	// Check if all required cells are empty
-	for (let dy = 0; dy < size.height; dy++) {
+	// Find the starting row
+	const startRow = board.rows.find((r) => r.id === position.rowId)
+	if (!startRow) return false
+
+	// Get sorted rows to check if we have enough rows for tile height
+	const sortedRows = [...board.rows].sort((a, b) => a.order - b.order)
+	const startRowIndex = sortedRows.findIndex((r) => r.id === startRow.id)
+
+	// Check if there are enough rows below the starting row
+	if (startRowIndex + size.height > sortedRows.length) {
+		return false
+	}
+
+	const rowsToOccupy = sortedRows.slice(startRowIndex, startRowIndex + size.height)
+
+	// Check if all cells are empty
+	for (const row of rowsToOccupy) {
 		for (let dx = 0; dx < size.width; dx++) {
-			const cell = getCellAt(board, { x: position.x + dx, y: position.y + dy })
+			const cell = getCellAt(board, { x: position.x + dx, rowId: row.id })
 			if (!cell || cell.tile !== null) {
 				return false
 			}
@@ -101,20 +136,30 @@ export function canPlaceTile(board: Board, position: Position, size: Dimensions)
 export function canResizeTile(board: Board, tile: Tile, newSize: Dimensions, _tiles: Tile[]): boolean {
 	if (!tile.position) return false
 
-	// Check if new size fits within board
-	const bottomRight = {
-		x: tile.position.x + newSize.width - 1,
-		y: tile.position.y + newSize.height - 1,
-	}
-
-	if (!isPositionValid(board, bottomRight)) {
+	// Check x bounds
+	if (tile.position.x + newSize.width > board.width) {
 		return false
 	}
 
+	// Find the starting row
+	const startRow = board.rows.find((r) => r.id === tile.position!.rowId)
+	if (!startRow) return false
+
+	// Get sorted rows to check if we have enough rows for new height
+	const sortedRows = [...board.rows].sort((a, b) => a.order - b.order)
+	const startRowIndex = sortedRows.findIndex((r) => r.id === startRow.id)
+
+	// Check if there are enough rows below the starting row
+	if (startRowIndex + newSize.height > sortedRows.length) {
+		return false
+	}
+
+	const rowsToOccupy = sortedRows.slice(startRowIndex, startRowIndex + newSize.height)
+
 	// Check if all required cells are either empty or occupied by this tile
-	for (let dy = 0; dy < newSize.height; dy++) {
+	for (const row of rowsToOccupy) {
 		for (let dx = 0; dx < newSize.width; dx++) {
-			const pos = { x: tile.position.x + dx, y: tile.position.y + dy }
+			const pos = { x: tile.position.x + dx, rowId: row.id }
 			const cell = getCellAt(board, pos)
 
 			if (!cell) return false
@@ -160,17 +205,31 @@ export function findValidSwapTargetsWithMaintainSize(
 
 /**
  * Get all tiles at or overlapping a specific position
+ * Note: With rowId-based coordinates, this requires the board to check row order
  */
-export function getTilesAtPosition(position: Position, tiles: Tile[]): Tile[] {
+export function getTilesAtPosition(board: Board, position: Position, tiles: Tile[]): Tile[] {
+	// Find the order of the target position's row
+	const targetRow = board.rows.find((r) => r.id === position.rowId)
+	if (!targetRow) return []
+
 	return tiles.filter((tile) => {
 		if (!tile.position) return false
 
-		return (
-			position.x >= tile.position.x &&
-			position.x < tile.position.x + tile.size.width &&
-			position.y >= tile.position.y &&
-			position.y < tile.position.y + tile.size.height
-		)
+		// Check x overlap
+		if (position.x < tile.position.x || position.x >= tile.position.x + tile.size.width) {
+			return false
+		}
+
+		// Check row overlap by comparing orders
+		const tileStartRow = board.rows.find((r) => r.id === tile.position!.rowId)
+		if (!tileStartRow) return false
+
+		const sortedRows = [...board.rows].sort((a, b) => a.order - b.order)
+		const tileStartIndex = sortedRows.findIndex((r) => r.id === tileStartRow.id)
+		const tileEndIndex = tileStartIndex + tile.size.height - 1
+		const targetIndex = sortedRows.findIndex((r) => r.id === targetRow.id)
+
+		return targetIndex >= tileStartIndex && targetIndex <= tileEndIndex
 	})
 }
 
@@ -180,14 +239,25 @@ export function getTilesAtPosition(position: Position, tiles: Tile[]): Tile[] {
 export function updateBoardCellsAfterPlacement(board: Board, tile: Tile): Board {
 	if (!tile.position) return board
 
-	const tilePos = tile.position // Type narrowing
+	const tilePos = tile.position
+
+	// Find the starting row
+	const startRow = board.rows.find((r) => r.id === tilePos.rowId)
+	if (!startRow) {
+		console.warn(`Row ${tilePos.rowId} not found`)
+		return board
+	}
+
+	// Get rows sorted by order to determine which rows the tile spans
+	const sortedRows = [...board.rows].sort((a, b) => a.order - b.order)
+	const startRowIndex = sortedRows.findIndex((r) => r.id === startRow.id)
+	const rowsToOccupy = sortedRows.slice(startRowIndex, startRowIndex + tile.size.height)
+	const occupiedRowIds = new Set(rowsToOccupy.map((r) => r.id))
+
 	const newCells = board.cells.map((cell) => {
 		// Check if this cell is occupied by the tile
 		const isOccupied =
-			cell.x >= tilePos.x &&
-			cell.x < tilePos.x + tile.size.width &&
-			cell.y >= tilePos.y &&
-			cell.y < tilePos.y + tile.size.height
+			cell.x >= tilePos.x && cell.x < tilePos.x + tile.size.width && occupiedRowIds.has(cell.rowId)
 
 		if (isOccupied) {
 			return { ...cell, tile }
@@ -220,39 +290,4 @@ export function updateBoardCellsAfterRemoval(board: Board, tileId: string): Boar
 		// NOTE: Version is managed by server only, not incremented on client
 		updatedAt: new Date().toISOString(),
 	}
-}
-
-/**
- * Expand board height if needed (add rows)
- */
-export function expandBoardHeight(board: Board, newHeight: number): Board {
-	if (newHeight <= board.height) return board
-
-	const additionalCells: Cell[] = []
-	for (let y = board.height; y < newHeight; y++) {
-		for (let x = 0; x < board.width; x++) {
-			additionalCells.push({ x, y, tile: null })
-		}
-	}
-
-	return {
-		...board,
-		height: newHeight,
-		cells: [...board.cells, ...additionalCells],
-	}
-}
-
-/**
- * Check if board needs height expansion for a tile placement
- */
-export function needsHeightExpansion(board: Board, position: Position, size: Dimensions): boolean {
-	const requiredHeight = position.y + size.height
-	return requiredHeight > board.height
-}
-
-/**
- * Calculate required height for a tile placement
- */
-export function calculateRequiredHeight(position: Position, size: Dimensions): number {
-	return position.y + size.height
 }

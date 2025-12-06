@@ -1,6 +1,6 @@
 import { Resolver, Query, Mutation, Args } from "@nestjs/graphql";
 import { BoardStore } from "./board.store";
-import { BoardOperationResult, DiffMutationResponse, TileDiff, Imprint } from "./board.types";
+import { BoardOperationResult, DiffMutationResponse, TileDiff, RowDiff, Diff, Imprint } from "./board.types";
 
 @Resolver("Board")
 export class BoardResolver {
@@ -41,16 +41,16 @@ export class BoardResolver {
       throw new Error(`Tile ${tileId} is already placed on another board`);
     }
 
-    // Calculate required height
-    const requiredHeight = position.y + tile.size.height;
-    if (requiredHeight > board.height) {
-      board = this.boardStore.expandBoardIfNeeded(board, requiredHeight);
+    // Validate that target row exists
+    const targetRow = board.rows.find(r => r.id === position.rowId);
+    if (!targetRow) {
+      throw new Error(`Row ${position.rowId} not found`);
     }
 
     // Check if position is valid
     if (!this.boardStore.canPlaceTile(board, position, tile.size)) {
       throw new Error(
-        `Cannot place tile at position (${position.x}, ${position.y})`,
+        `Cannot place tile at position (${position.x}, ${position.rowId})`,
       );
     }
 
@@ -114,10 +114,16 @@ export class BoardResolver {
       throw new Error("Tile size must be between 1x1 and 3x3");
     }
 
-    // Calculate required height
-    const requiredHeight = tile.position.y + newSize.height;
-    if (requiredHeight > board.height) {
-      board = this.boardStore.expandBoardIfNeeded(board, requiredHeight);
+    // Validate that target row exists and there are enough rows below
+    const targetRow = board.rows.find(r => r.id === tile.position!.rowId);
+    if (!targetRow) {
+      throw new Error(`Row ${tile.position!.rowId} not found`);
+    }
+
+    const sortedRows = [...board.rows].sort((a, b) => a.order - b.order);
+    const startRowIndex = sortedRows.findIndex(r => r.id === targetRow.id);
+    if (startRowIndex + newSize.height > sortedRows.length) {
+      throw new Error(`Not enough rows below to resize tile to height ${newSize.height}`);
     }
 
     // Clear old cells
@@ -161,9 +167,16 @@ export class BoardResolver {
 
   @Mutation("applyDiff")
   applyDiff(@Args("input") input: any): DiffMutationResponse {
-    const { imprintId, version, diff } = input;
+    const { imprintId, version, tileDiff, rowDiff } = input;
 
-    console.log(`Applying diff: ${diff.operationType} on tile ${diff.tileId}`);
+    // Determine which diff type was provided
+    const diff: Diff = tileDiff || rowDiff;
+
+    if ('tileId' in diff) {
+      console.log(`Applying diff: ${diff.operationType} on tile ${(diff as TileDiff).tileId}`);
+    } else {
+      console.log(`Applying diff: ${diff.operationType} on row ${(diff as RowDiff).rowId}`);
+    }
 
     return this.boardStore.applyDiff(imprintId, version, diff);
   }

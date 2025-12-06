@@ -84,14 +84,36 @@ export async function action({ request }: { request: Request }) {
 	console.log("[BFF Action] Received request:", {
 		diffType: input.diff.operationType,
 		version: input.version,
-		tileId: input.diff.tileId,
+		tileId: "tileId" in input.diff ? input.diff.tileId : undefined,
 	})
 
+	// Transform Diff union into discriminated GraphQL input
+	// Backend GraphQL schema expects either tileDiff or rowDiff, not a union
+	const graphqlInput: {
+		imprintId: string
+		version: number
+		tileDiff?: typeof input.diff
+		rowDiff?: typeof input.diff
+	} = {
+		imprintId: input.imprintId,
+		version: input.version,
+	}
+
+	// Discriminate diff into tileDiff or rowDiff
+	if (
+		input.diff.operationType === "INSERT_ROW" ||
+		input.diff.operationType === "REMOVE_ROW" ||
+		input.diff.operationType === "REORDER_ROW"
+	) {
+		graphqlInput.rowDiff = input.diff
+	} else {
+		graphqlInput.tileDiff = input.diff
+	}
+
 	// Call GraphQL API directly (no intermediate API layer)
-	const response = await graphqlRequest<ApplyDiffMutationResponse>(
-		APPLY_DIFF_MUTATION,
-		{ input },
-	)
+	const response = await graphqlRequest<ApplyDiffMutationResponse>(APPLY_DIFF_MUTATION, {
+		input: graphqlInput,
+	})
 
 	// biome-ignore lint/suspicious/noConsole: Debug logging
 	console.log("[BFF Action] GraphQL response:", {
@@ -128,6 +150,8 @@ export default function QueueBoardPage({ params }: { params: { boardId: string }
 		conflictMessage,
 		placeTile,
 		resizeTile,
+		insertRow,
+		removeRow,
 		undo,
 		redo,
 		canUndo,
@@ -163,8 +187,8 @@ export default function QueueBoardPage({ params }: { params: { boardId: string }
 		// Check if dropped over a valid cell
 		if (over && over.data.current?.type === "cell" && over.data.current?.isEmpty) {
 			const tileId = active.id as string
-			const { x, y } = over.data.current
-			placeTile(tileId, { x, y })
+			const { x, rowId } = over.data.current
+			placeTile(tileId, { x, rowId })
 		}
 	}
 
@@ -224,14 +248,17 @@ export default function QueueBoardPage({ params }: { params: { boardId: string }
 					<Board
 						board={board}
 						tiles={pool}
-						onTileDrop={(tileId, x, y) => {
-							placeTile(tileId, { x, y })
-						}}
 						onTileResize={(tileId, newSize) => {
 							resizeTile(tileId, {
 								width: newSize.width as 1 | 2 | 3,
 								height: newSize.height as 1 | 2 | 3,
 							})
+						}}
+						onInsertRow={(afterRowId) => {
+							insertRow(afterRowId)
+						}}
+						onRemoveRow={(rowId) => {
+							removeRow(rowId)
 						}}
 						hasPendingOperations={hasQueuedOperations}
 						onUndo={undo}

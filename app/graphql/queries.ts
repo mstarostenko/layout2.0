@@ -15,16 +15,20 @@ export const GET_IMPRINT_QUERY = `
         id
         version
         width
-        height
+        rows {
+          id
+          order
+          createdAt
+        }
         cells {
           x
-          y
+          rowId
           tile {
             id
             boardId
             position {
               x
-              y
+              rowId
             }
             size {
               width
@@ -40,7 +44,7 @@ export const GET_IMPRINT_QUERY = `
         boardId
         position {
           x
-          y
+          rowId
         }
         size {
           width
@@ -67,16 +71,20 @@ export const APPLY_DIFF_MUTATION = `
           id
           version
           width
-          height
+          rows {
+            id
+            order
+            createdAt
+          }
           cells {
             x
-            y
+            rowId
             tile {
               id
               boardId
               position {
                 x
-                y
+                rowId
               }
               size {
                 width
@@ -92,7 +100,7 @@ export const APPLY_DIFF_MUTATION = `
           boardId
           position {
             x
-            y
+            rowId
           }
           size {
             width
@@ -101,30 +109,42 @@ export const APPLY_DIFF_MUTATION = `
         }
       }
       latestHistory {
-        tileId
-        before {
-          boardId
-          position {
-            x
-            y
+        ... on TileDiff {
+          tileId
+          before {
+            boardId
+            position {
+              x
+              rowId
+            }
+            size {
+              width
+              height
+            }
           }
-          size {
-            width
-            height
+          after {
+            boardId
+            position {
+              x
+              rowId
+            }
+            size {
+              width
+              height
+            }
           }
+          operationType
         }
-        after {
-          boardId
-          position {
-            x
-            y
+        ... on RowDiff {
+          rowId
+          before {
+            order
           }
-          size {
-            width
-            height
+          after {
+            order
           }
+          operationType
         }
-        operationType
       }
     }
   }

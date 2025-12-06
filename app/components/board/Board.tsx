@@ -1,18 +1,19 @@
 /**
  * Main Board component
- * Displays the grid of cells and tiles
+ * Displays the grid of cells and tiles with dynamic row management
  */
 
-import { useMemo } from "react"
-import type { Board as BoardType, Cell, Tile } from "~/types/board"
+import { useMemo, useState } from "react"
+import type { Board as BoardType, Cell, Row, Tile } from "~/types/board"
 import { BoardCell } from "./BoardCell"
 import { BoardTile } from "./BoardTile"
 
 interface BoardProps {
 	board: BoardType
 	tiles: Tile[]
-	onTileDrop?: (tileId: string, x: number, y: number) => void
 	onTileResize?: (tileId: string, newSize: { width: number; height: number }) => void
+	onInsertRow?: (afterRowId: string | null) => void
+	onRemoveRow?: (rowId: string) => void
 	hasPendingOperations?: boolean
 	onUndo?: () => void
 	onRedo?: () => void
@@ -24,12 +25,17 @@ export function Board({
 	board,
 	tiles,
 	onTileResize,
+	onInsertRow,
+	onRemoveRow,
 	hasPendingOperations,
 	onUndo,
 	onRedo,
 	canUndo,
 	canRedo,
 }: BoardProps) {
+	// Track which row's remove button is being hovered
+	const [hoveredRemoveRowId, setHoveredRemoveRowId] = useState<string | null>(null)
+
 	// Get tiles that are placed on this board
 	// Tiles are now embedded in cells, so extract unique tiles from cells
 	const placedTiles = useMemo(() => {
@@ -42,15 +48,24 @@ export function Board({
 		return Array.from(tilesMap.values())
 	}, [board.cells])
 
-	// Organize cells into rows for rendering
-	const rows = useMemo(() => {
-		const rowsArray: Cell[][] = []
-		for (let y = 0; y < board.height; y++) {
-			const row = board.cells.filter((cell) => cell.y === y).sort((a, b) => a.x - b.x)
-			rowsArray.push(row)
-		}
-		return rowsArray
-	}, [board.cells, board.height])
+	// Organize cells by row using stable Row IDs
+	// Each row is sorted by x-coordinate for horizontal display
+	const rowsData = useMemo(() => {
+		// Sort rows by order field
+		const sortedRows = [...board.rows].sort((a, b) => a.order - b.order)
+
+		// For each row, get its cells sorted by x
+		return sortedRows.map((row) => {
+			const cellsInRow = board.cells
+				.filter((cell) => cell.rowId === row.id)
+				.sort((a, b) => a.x - b.x)
+
+			return {
+				row,
+				cells: cellsInRow,
+			}
+		})
+	}, [board.rows, board.cells])
 
 	return (
 		<div className="flex flex-col gap-4">
@@ -59,7 +74,7 @@ export function Board({
 				<div>
 					<h2 className="font-bold text-2xl">Board</h2>
 					<p className="text-gray-600 text-sm">
-						{board.width} × {board.height} grid • Version {board.version}
+						{board.width} × {board.rows.length} grid • Version {board.version}
 					</p>
 				</div>
 				<div className="flex items-center gap-4">
@@ -94,38 +109,86 @@ export function Board({
 				</div>
 			</div>
 
-			{/* Board Grid */}
-			<div className="relative inline-block border-2 border-gray-400">
-				{/* Grid cells */}
-				<div className="relative">
-					{rows.map((row, rowIndex) => (
-						<div key={`row-${rowIndex}`} className="flex">
-							{row.map((cell) => (
-								<BoardCell
-									key={`cell-${cell.x}-${cell.y}`}
-									cell={cell}
-									onDrop={(_x, _y) => {
-										// This would be triggered by dnd-kit
-										// For now, just a placeholder
-									}}
-								/>
-							))}
+			{/* Board Grid with Row Management */}
+			<div className="flex gap-4">
+				{/* Row controls (left side) */}
+				<div className="flex flex-col">
+					{/* Insert at beginning button */}
+					<div className="flex h-12 items-center">
+						<button
+							type="button"
+							onClick={() => onInsertRow?.(null)}
+							className="rounded border border-green-300 bg-green-50 px-2 py-1 text-green-700 text-xs transition-colors hover:bg-green-100"
+							title="Insert row at beginning"
+						>
+							+ Insert
+						</button>
+					</div>
+
+					{/* Row controls for each row */}
+					{rowsData.map(({ row }) => (
+						<div key={row.id} className="flex h-16 flex-col justify-center gap-1">
+							<button
+								type="button"
+								onClick={() => onInsertRow?.(row.id)}
+								className="rounded border border-green-300 bg-green-50 px-2 py-0.5 text-green-700 text-xs transition-colors hover:bg-green-100"
+								title={`Insert row after row ${row.order}`}
+							>
+								+ Insert
+							</button>
+							<button
+								type="button"
+								onClick={() => onRemoveRow?.(row.id)}
+								onMouseEnter={() => setHoveredRemoveRowId(row.id)}
+								onMouseLeave={() => setHoveredRemoveRowId(null)}
+								className="rounded border border-red-300 bg-red-50 px-2 py-0.5 text-red-700 text-xs transition-colors hover:bg-red-100"
+								title={`Remove row ${row.order}`}
+								disabled={board.rows.length <= 1}
+							>
+								− Remove
+							</button>
 						</div>
 					))}
 				</div>
 
-				{/* Tiles overlay */}
-				<div className="pointer-events-none absolute inset-0">
-					<div className="pointer-events-auto relative h-full w-full">
-						{placedTiles.map((tile) => (
-							<BoardTile
-								key={tile.id}
-								tile={tile}
-								onResize={(newSize) => {
-									onTileResize?.(tile.id, newSize)
-								}}
-							/>
+				{/* Board Grid */}
+				<div className="relative inline-block border-2 border-gray-400">
+					{/* Grid cells */}
+					<div className="relative">
+						{rowsData.map(({ row, cells }) => (
+							<div
+								key={row.id}
+								className="flex transition-all"
+							>
+								{cells.map((cell) => (
+									<BoardCell
+										key={`cell-${cell.x}-${cell.rowId}`}
+										cell={cell}
+										isRowHovered={hoveredRemoveRowId === row.id}
+										onDrop={(_x, _y) => {
+											// This would be triggered by dnd-kit
+											// For now, just a placeholder
+										}}
+									/>
+								))}
+							</div>
 						))}
+					</div>
+
+					{/* Tiles overlay */}
+					<div className="pointer-events-none absolute inset-0">
+						<div className="pointer-events-auto relative h-full w-full">
+							{placedTiles.map((tile) => (
+								<BoardTile
+									key={tile.id}
+									tile={tile}
+									board={board}
+									onResize={(newSize) => {
+										onTileResize?.(tile.id, newSize)
+									}}
+								/>
+							))}
+						</div>
 					</div>
 				</div>
 			</div>
@@ -137,6 +200,8 @@ export function Board({
 					<li>Drag tiles from the TileExplorer sidebar to empty cells on the board</li>
 					<li>Click W+ or H+ buttons on tiles to change their size</li>
 					<li>Drag tiles within the board to swap positions</li>
+					<li>Use "+ Insert" buttons to add empty rows (at beginning or after specific row)</li>
+					<li>Use "− Remove" buttons to delete rows (tiles will be moved back to pool)</li>
 					<li>Hold a hotkey (to be implemented) while dragging to maintain tile sizes when swapping</li>
 				</ul>
 			</div>

@@ -1,9 +1,16 @@
-import type { Tile, Board, Imprint } from "./board"
+import type { Tile, Board, Imprint, Row } from "./board"
 
 /**
- * Supported operation types for tile modifications
+ * Supported operation types for tile and row modifications
  */
-export type OperationType = "PLACE_TILE" | "RESIZE_TILE" | "REMOVE_TILE" | "SWAP_TILES"
+export type OperationType =
+	| "PLACE_TILE"
+	| "RESIZE_TILE"
+	| "REMOVE_TILE"
+	| "SWAP_TILES"
+	| "INSERT_ROW"
+	| "REMOVE_ROW"
+	| "REORDER_ROW"
 
 /**
  * Represents a single change to a tile
@@ -18,8 +25,29 @@ export interface TileDiff {
 	tileId: string
 	before: Partial<Tile> | null // null indicates insert operation
 	after: Partial<Tile> | null // null indicates delete operation
-	operationType: OperationType
+	operationType: "PLACE_TILE" | "RESIZE_TILE" | "REMOVE_TILE" | "SWAP_TILES"
 }
+
+/**
+ * Represents a single change to a row
+ * Used for INSERT_ROW, REMOVE_ROW, and REORDER_ROW operations
+ *
+ * @property rowId - ID of the row being modified
+ * @property before - Row state before the operation (null for insert, contains order for delete/reorder)
+ * @property after - Row state after the operation (null for delete, contains order for insert/reorder)
+ * @property operationType - Type of row operation performed
+ */
+export interface RowDiff {
+	rowId: string
+	before: { order: number } | null // null for INSERT_ROW
+	after: { order: number } | null // null for REMOVE_ROW
+	operationType: "INSERT_ROW" | "REMOVE_ROW" | "REORDER_ROW"
+}
+
+/**
+ * Union type for all possible diff operations
+ */
+export type Diff = TileDiff | RowDiff
 
 /**
  * History state for undo/redo functionality
@@ -29,8 +57,8 @@ export interface TileDiff {
  * @property present - Current computed board state
  */
 export interface HistoryState {
-	past: TileDiff[] // Max 50 operations to prevent memory issues
-	future: TileDiff[] // Cleared when new operation is added
+	past: Diff[] // Max 50 operations to prevent memory issues (TileDiff or RowDiff)
+	future: Diff[] // Cleared when new operation is added
 	present: Board
 }
 
@@ -39,12 +67,12 @@ export interface HistoryState {
  *
  * @property boardId - ID of the board to modify
  * @property version - Expected version for optimistic concurrency control
- * @property diff - The diff to apply
+ * @property diff - The diff to apply (TileDiff or RowDiff)
  */
 export interface DiffMutationRequest {
 	boardId: string
 	version: number
-	diff: TileDiff
+	diff: Diff
 }
 
 /**
@@ -59,7 +87,7 @@ export interface DiffMutationResponse {
 	ok: boolean
 	latestVersion?: number
 	latestState?: Board
-	latestHistory?: TileDiff[]
+	latestHistory?: Diff[]
 }
 
 /**
@@ -70,12 +98,12 @@ export interface DiffMutationResponse {
  *
  * @property imprintId - ID of the imprint (board) to modify
  * @property version - Expected version for optimistic concurrency control
- * @property diff - The diff to apply
+ * @property diff - The diff to apply (TileDiff or RowDiff)
  */
 export interface ApplyDiffInput {
 	imprintId: string
 	version: number
-	diff: TileDiff
+	diff: Diff
 }
 
 /**
@@ -93,5 +121,5 @@ export interface ApplyDiffResponse {
 	ok: boolean
 	latestVersion?: number
 	latestImprint?: Imprint
-	latestHistory?: TileDiff[]
+	latestHistory?: Diff[]
 }

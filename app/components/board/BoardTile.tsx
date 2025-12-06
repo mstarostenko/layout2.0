@@ -2,26 +2,32 @@
  * Component representing a tile on the board
  */
 
-import type { Tile } from "~/types/board"
+import type { Board, Tile } from "~/types/board"
 
 interface BoardTileProps {
 	tile: Tile
+	board: Board
 	onResize?: (newSize: { width: number; height: number }) => void
 	isResizing?: boolean
 	isDragging?: boolean
 }
 
-export function BoardTile({ tile, onResize, isResizing, isDragging }: BoardTileProps) {
+export function BoardTile({ tile, board, onResize, isResizing, isDragging }: BoardTileProps) {
 	if (!tile.position) return null
 
 	const { width, height } = tile.size
+
+	// Calculate y-position based on row order
+	const sortedRows = [...board.rows].sort((a, b) => a.order - b.order)
+	const rowIndex = sortedRows.findIndex((r) => r.id === tile.position!.rowId)
+	const topPosition = rowIndex >= 0 ? rowIndex * 100 : 0
 
 	return (
 		<div
 			className="absolute flex cursor-move items-center justify-center rounded-lg border-2 border-blue-600 bg-blue-500 text-white transition-all hover:bg-blue-600"
 			style={{
 				left: `${tile.position.x * 100}px`,
-				top: `${tile.position.y * 100}px`,
+				top: `${topPosition}px`,
 				width: `${width * 100}px`,
 				height: `${height * 100}px`,
 				opacity: isDragging ? 0.5 : 1,

@@ -9,11 +9,22 @@
 export type TileSize = "1x1" | "1x2" | "1x3" | "2x1" | "2x2" | "2x3" | "3x1" | "3x2" | "3x3"
 
 /**
+ * Represents a single row in the board
+ * Each row has a stable ID and order for sorting
+ */
+export interface Row {
+	id: string // Unique identifier (UUID)
+	order: number // Numeric order for sorting (can be fractional: 0, 1, 1.5, 2...)
+	createdAt: string // ISO timestamp
+}
+
+/**
  * Position on the board grid
+ * Uses stable row IDs instead of numeric y-coordinates
  */
 export interface Position {
 	x: number // 0-3 (board is always 4 cells wide)
-	y: number // 0 to infinity
+	rowId: string // ID of the row (stable reference)
 }
 
 /**
@@ -27,10 +38,11 @@ export interface Dimensions {
 /**
  * Represents a single cell in the board grid
  * The board is stored as a flat array of cells
+ * Each cell references a row by its stable ID
  */
 export interface Cell {
-	x: number
-	y: number
+	x: number // 0-3
+	rowId: string // References Row.id
 	tile: Tile | null // null means empty cell
 }
 
@@ -52,8 +64,8 @@ export interface Board {
 	id: string
 	version: number // For optimistic concurrency control
 	width: 4 // Always 4 cells wide
-	height: number // Dynamic height, minimum 3
-	cells: Cell[] // Flat array of all cells (width * height cells)
+	rows: Row[] // Array of rows with stable IDs (height computed as rows.length)
+	cells: Cell[] // Flat array of all cells (width * rows.length cells)
 	updatedAt: string // ISO timestamp
 	updatedBy: string // User ID who last updated
 }

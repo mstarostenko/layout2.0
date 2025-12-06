@@ -1,50 +1,124 @@
 /**
- * Diff engine for applying and creating tile diffs
+ * Diff engine for applying and creating tile and row diffs
  * Core logic for the diff-based board state management
  */
 
-import type { Board, Tile, Position, Dimensions } from "~/types/board"
-import type { TileDiff } from "~/types/diff"
-import {
-	updateBoardCellsAfterPlacement,
-	updateBoardCellsAfterRemoval,
-	expandBoardHeight,
-	needsHeightExpansion,
-	calculateRequiredHeight,
-} from "./board"
+import type { Board, Tile, Position, Dimensions, Row } from "~/types/board"
+import type { TileDiff, RowDiff, Diff } from "~/types/diff"
+import { updateBoardCellsAfterPlacement, updateBoardCellsAfterRemoval } from "./board"
+
+/**
+ * Apply a row diff to board state
+ * Handles INSERT_ROW, REMOVE_ROW, and REORDER_ROW operations
+ *
+ * @param board - Current board state
+ * @param diff - Row diff to apply
+ * @returns New board state with row diff applied
+ */
+function applyRowDiff(board: Board, diff: RowDiff): Board {
+	// Handle INSERT_ROW: Add new row and create empty cells
+	if (diff.operationType === "INSERT_ROW" && diff.after) {
+		const newRow: Row = {
+			id: diff.rowId,
+			order: diff.after.order,
+			createdAt: new Date().toISOString(),
+		}
+
+		// Insert into rows array and sort by order
+		const updatedRows = [...board.rows, newRow].sort((a, b) => a.order - b.order)
+
+		// Create 4 empty cells for the new row (board is always 4 cells wide)
+		const newCells = [
+			{ x: 0 as const, rowId: diff.rowId, tile: null },
+			{ x: 1 as const, rowId: diff.rowId, tile: null },
+			{ x: 2 as const, rowId: diff.rowId, tile: null },
+			{ x: 3 as const, rowId: diff.rowId, tile: null },
+		]
+
+		return {
+			...board,
+			rows: updatedRows,
+			cells: [...board.cells, ...newCells],
+		}
+	}
+
+	// Handle REMOVE_ROW: Remove row and all its cells
+	if (diff.operationType === "REMOVE_ROW" && diff.before) {
+		const updatedRows = board.rows.filter((r) => r.id !== diff.rowId)
+		const updatedCells = board.cells.filter((c) => c.rowId !== diff.rowId)
+
+		return {
+			...board,
+			rows: updatedRows,
+			cells: updatedCells,
+		}
+	}
+
+	// Handle REORDER_ROW: Update row order
+	if (diff.operationType === "REORDER_ROW" && diff.after) {
+		const updatedRows = board.rows
+			.map((r) => (r.id === diff.rowId ? { ...r, order: diff.after!.order } : r))
+			.sort((a, b) => a.order - b.order)
+
+		return {
+			...board,
+			rows: updatedRows,
+		}
+	}
+
+	return board
+}
 
 /**
  * Apply a diff to a board state
  * Returns new board with diff applied
  *
- * Handles three operation types:
+ * Handles tile operations (TileDiff):
  * - Insert: before=null, after=present (place new tile)
  * - Delete: before=present, after=null (remove tile)
  * - Update: before=present, after=present (resize/move tile)
  *
+ * Handles row operations (RowDiff):
+ * - INSERT_ROW: Add new row with empty cells
+ * - REMOVE_ROW: Remove row and all its cells
+ * - REORDER_ROW: Update row order
+ *
  * @param board - Current board state
- * @param diff - Diff to apply
- * @param tiles - All available tiles (needed to construct full tile objects)
+ * @param diff - Diff to apply (TileDiff or RowDiff)
+ * @param tiles - All available tiles (needed for TileDiff operations)
  * @returns New board state with diff applied
  */
-export function applyDiff(board: Board, diff: TileDiff, tiles: Tile[]): Board {
+export function applyDiff(board: Board, diff: Diff, tiles: Tile[]): Board {
+	// Check if this is a RowDiff by looking at operationType
+	if (
+		diff.operationType === "INSERT_ROW" ||
+		diff.operationType === "REMOVE_ROW" ||
+		diff.operationType === "REORDER_ROW"
+	) {
+		return applyRowDiff(board, diff as RowDiff)
+	}
+
+	// Handle TileDiff operations
+	const tileDiff = diff as TileDiff
+
 	// Handle delete operation
-	if (diff.after === null) {
-		return updateBoardCellsAfterRemoval(board, diff.tileId)
+	if (tileDiff.after === null) {
+		return updateBoardCellsAfterRemoval(board, tileDiff.tileId)
 	}
 
 	// Handle insert operation
-	if (diff.before === null) {
+	if (tileDiff.before === null) {
 		const tileToInsert: Tile = {
-			id: diff.tileId,
-			...(diff.after as Partial<Tile>),
+			id: tileDiff.tileId,
+			...(tileDiff.after as Partial<Tile>),
 		} as Tile
 
-		// Check if board needs height expansion
+		// Validate that target row exists
 		if (tileToInsert.position) {
-			const requiredHeight = calculateRequiredHeight(tileToInsert.position, tileToInsert.size)
-			if (requiredHeight > board.height) {
-				board = expandBoardHeight(board, requiredHeight)
+			const targetRow = board.rows.find((r) => r.id === tileToInsert.position!.rowId)
+			if (!targetRow) {
+				console.warn(`Cannot place tile ${tileDiff.tileId}: row ${tileToInsert.position.rowId} not found`)
+				return board
 			}
 		}
 
@@ -53,26 +127,27 @@ export function applyDiff(board: Board, diff: TileDiff, tiles: Tile[]): Board {
 
 	// Handle update operation (resize or move)
 	// First remove the tile from its old position
-	let updatedBoard = updateBoardCellsAfterRemoval(board, diff.tileId)
+	let updatedBoard = updateBoardCellsAfterRemoval(board, tileDiff.tileId)
 
 	// Find the current tile to get full data
-	const currentTile = tiles.find((t) => t.id === diff.tileId)
+	const currentTile = tiles.find((t) => t.id === tileDiff.tileId)
 	if (!currentTile) {
-		console.warn(`Tile ${diff.tileId} not found in tiles array`)
+		console.warn(`Tile ${tileDiff.tileId} not found in tiles array`)
 		return board
 	}
 
 	// Merge the after state with current tile
 	const updatedTile: Tile = {
 		...currentTile,
-		...(diff.after as Partial<Tile>),
+		...(tileDiff.after as Partial<Tile>),
 	}
 
-	// Check if board needs height expansion
+	// Validate that target row exists
 	if (updatedTile.position) {
-		const requiredHeight = calculateRequiredHeight(updatedTile.position, updatedTile.size)
-		if (requiredHeight > updatedBoard.height) {
-			updatedBoard = expandBoardHeight(updatedBoard, requiredHeight)
+		const targetRow = updatedBoard.rows.find((r) => r.id === updatedTile.position!.rowId)
+		if (!targetRow) {
+			console.warn(`Cannot update tile ${tileDiff.tileId}: row ${updatedTile.position.rowId} not found`)
+			return board
 		}
 	}
 
@@ -84,22 +159,22 @@ export function applyDiff(board: Board, diff: TileDiff, tiles: Tile[]): Board {
  * Invert a diff for undo operation
  * Swaps before and after states
  *
- * @param diff - Original diff to invert
+ * @param diff - Original diff to invert (TileDiff or RowDiff)
  * @returns Inverted diff
  */
-export function invertDiff(diff: TileDiff): TileDiff {
+export function invertDiff(diff: Diff): Diff {
 	return {
 		...diff,
 		before: diff.after,
 		after: diff.before,
-	}
+	} as Diff
 }
 
 /**
  * Create a diff for placing a tile from TileExplorer onto the board
  *
  * @param tile - Tile being placed
- * @param position - Position where tile is being placed
+ * @param position - Position where tile is being placed (with rowId)
  * @param boardId - ID of the board
  * @returns TileDiff representing the place operation
  */
@@ -111,7 +186,7 @@ export function createPlaceTileDiff(tile: Tile, position: Position, boardId: str
 			boardId,
 			position: {
 				x: position.x,
-				y: position.y,
+				rowId: position.rowId,
 			},
 			size: {
 				width: tile.size.width,
@@ -143,7 +218,7 @@ export function createResizeTileDiff(tile: Tile, newSize: Dimensions): TileDiff 
 			},
 			position: {
 				x: tile.position.x,
-				y: tile.position.y,
+				rowId: tile.position.rowId,
 			},
 		},
 		after: {
@@ -153,7 +228,7 @@ export function createResizeTileDiff(tile: Tile, newSize: Dimensions): TileDiff 
 			},
 			position: {
 				x: tile.position.x,
-				y: tile.position.y,
+				rowId: tile.position.rowId,
 			},
 		},
 		operationType: "RESIZE_TILE",
@@ -177,7 +252,7 @@ export function createRemoveTileDiff(tile: Tile): TileDiff {
 			boardId: tile.boardId as string,
 			position: {
 				x: tile.position.x,
-				y: tile.position.y,
+				rowId: tile.position.rowId,
 			},
 			size: {
 				width: tile.size.width,
@@ -208,7 +283,7 @@ export function createSwapTilesDiff(tile1: Tile, tile2: Tile): TileDiff[] {
 			before: {
 				position: {
 					x: tile1.position.x,
-					y: tile1.position.y,
+					rowId: tile1.position.rowId,
 				},
 				size: {
 					width: tile1.size.width,
@@ -218,7 +293,7 @@ export function createSwapTilesDiff(tile1: Tile, tile2: Tile): TileDiff[] {
 			after: {
 				position: {
 					x: tile2.position.x,
-					y: tile2.position.y,
+					rowId: tile2.position.rowId,
 				},
 				size: {
 					width: tile1.size.width,
@@ -232,7 +307,7 @@ export function createSwapTilesDiff(tile1: Tile, tile2: Tile): TileDiff[] {
 			before: {
 				position: {
 					x: tile2.position.x,
-					y: tile2.position.y,
+					rowId: tile2.position.rowId,
 				},
 				size: {
 					width: tile2.size.width,
@@ -242,7 +317,7 @@ export function createSwapTilesDiff(tile1: Tile, tile2: Tile): TileDiff[] {
 			after: {
 				position: {
 					x: tile1.position.x,
-					y: tile1.position.y,
+					rowId: tile1.position.rowId,
 				},
 				size: {
 					width: tile2.size.width,

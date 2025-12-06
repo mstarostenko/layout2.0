@@ -6,11 +6,21 @@
 # ====================
 
 """
-Position on the board grid (0-indexed)
+Represents a single row in the board
+Each row has a stable ID that doesn't change when other rows are inserted/deleted
+"""
+type Row {
+	id: ID!
+	order: Float! # Numeric order for sorting (can be fractional: 0, 1, 1.5, 2...)
+	createdAt: String! # ISO timestamp
+}
+
+"""
+Position on the board grid using stable row IDs
 """
 type Position {
 	x: Int!
-	y: Int!
+	rowId: ID! # ID of the row (stable reference)
 }
 
 """
@@ -23,10 +33,11 @@ type Dimensions {
 
 """
 A single cell in the board grid
+References row by stable ID instead of numeric y-coordinate
 """
 type Cell {
 	x: Int!
-	y: Int!
+	rowId: ID! # References Row.id
 	tile: Tile # null means empty cell
 }
 
@@ -42,12 +53,13 @@ type Tile {
 
 """
 The board state with version for optimistic concurrency control
+Height is computed as rows.length
 """
 type Board {
 	id: ID!
 	version: Int!
 	width: Int! # Always 4
-	height: Int! # Dynamic, minimum 3
+	rows: [Row!]! # Array of rows with stable IDs
 	cells: [Cell!]!
 	updatedAt: String! # ISO timestamp
 	updatedBy: String! # User ID
@@ -94,6 +106,24 @@ type TileDiff {
 }
 
 """
+Partial row data for diff operations
+Contains only the fields that changed
+"""
+type RowDiffData {
+	order: Float!
+}
+
+"""
+Represents a single diff operation on a row
+"""
+type RowDiff {
+	rowId: String!
+	before: RowDiffData # null for insert operations
+	after: RowDiffData # null for delete operations
+	operationType: String!
+}
+
+"""
 Imprint - Aggregate root containing board and available tile pool
 Server computes which tiles are in pool vs on board
 """
@@ -104,6 +134,11 @@ type Imprint {
 }
 
 """
+Union type for diffs (tile or row operations)
+"""
+union Diff = TileDiff | RowDiff
+
+"""
 Response from applying a diff mutation
 Returns updated Imprint on both success and conflict
 """
@@ -111,7 +146,7 @@ type DiffMutationResponse {
 	ok: Boolean!
 	latestVersion: Int
 	latestImprint: Imprint
-	latestHistory: [TileDiff!]
+	latestHistory: [Diff!]
 }
 
 # ====================
@@ -120,7 +155,7 @@ type DiffMutationResponse {
 
 input PositionInput {
 	x: Int!
-	y: Int!
+	rowId: ID! # ID of the row (stable reference)
 }
 
 input DimensionsInput {
@@ -179,12 +214,31 @@ input TileDiffInput {
 }
 
 """
+Input for partial row data in diff operations
+"""
+input RowDiffDataInput {
+	order: Float!
+}
+
+"""
+Input for a row diff operation
+"""
+input RowDiffInput {
+	rowId: String!
+	before: RowDiffDataInput
+	after: RowDiffDataInput
+	operationType: String!
+}
+
+"""
 Input for applying a diff to the imprint
+Can be either a tile diff or a row diff
 """
 input ApplyDiffInput {
 	imprintId: ID!
 	version: Int!
-	diff: TileDiffInput!
+	tileDiff: TileDiffInput
+	rowDiff: RowDiffInput
 }
 
 # ====================

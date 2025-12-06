@@ -10,7 +10,7 @@
 
 export class PositionInput {
     x: number;
-    y: number;
+    rowId: string;
 }
 
 export class DimensionsInput {
@@ -53,10 +53,22 @@ export class TileDiffInput {
     operationType: string;
 }
 
+export class RowDiffDataInput {
+    order: number;
+}
+
+export class RowDiffInput {
+    rowId: string;
+    before?: Nullable<RowDiffDataInput>;
+    after?: Nullable<RowDiffDataInput>;
+    operationType: string;
+}
+
 export class ApplyDiffInput {
     imprintId: string;
     version: number;
-    diff: TileDiffInput;
+    tileDiff?: Nullable<TileDiffInput>;
+    rowDiff?: Nullable<RowDiffInput>;
 }
 
 export class TodoItemDiffDataInput {
@@ -79,9 +91,15 @@ export class ApplyTodoDiffInput {
     diff: TodoDiffInput;
 }
 
+export class Row {
+    id: string;
+    order: number;
+    createdAt: string;
+}
+
 export class Position {
     x: number;
-    y: number;
+    rowId: string;
 }
 
 export class Dimensions {
@@ -91,7 +109,7 @@ export class Dimensions {
 
 export class Cell {
     x: number;
-    y: number;
+    rowId: string;
     tile?: Nullable<Tile>;
 }
 
@@ -106,7 +124,7 @@ export class Board {
     id: string;
     version: number;
     width: number;
-    height: number;
+    rows: Row[];
     cells: Cell[];
     updatedAt: string;
     updatedBy: string;
@@ -139,6 +157,17 @@ export class TileDiff {
     operationType: string;
 }
 
+export class RowDiffData {
+    order: number;
+}
+
+export class RowDiff {
+    rowId: string;
+    before?: Nullable<RowDiffData>;
+    after?: Nullable<RowDiffData>;
+    operationType: string;
+}
+
 export class Imprint {
     id: string;
     board: Board;
@@ -149,7 +178,7 @@ export class DiffMutationResponse {
     ok: boolean;
     latestVersion?: Nullable<number>;
     latestImprint?: Nullable<Imprint>;
-    latestHistory?: Nullable<TileDiff[]>;
+    latestHistory?: Nullable<Diff[]>;
 }
 
 export abstract class IQuery {
@@ -210,4 +239,5 @@ export class ApplyTodoDiffResponse {
     latestHistory?: Nullable<TodoDiff[]>;
 }
 
+export type Diff = TileDiff | RowDiff;
 type Nullable<T> = T | null;

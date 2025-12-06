@@ -4,11 +4,11 @@
  */
 
 import { Injectable } from '@nestjs/common';
-import { Board, Cell, Tile, TileDiff, DiffMutationResponse, Imprint } from './board.types';
+import { Board, Cell, Tile, TileDiff, RowDiff, Diff, DiffMutationResponse, Imprint, Row } from './board.types';
 
 interface BoardWithHistory {
   board: Board;
-  history: TileDiff[];
+  history: Diff[];
 }
 
 interface DataStore {
@@ -57,13 +57,25 @@ export class BoardStore {
   }
 
   /**
-   * Create initial empty board with cells
+   * Create initial empty board with rows and cells
+   * Each row has a stable ID and fractional order
    */
-  private createEmptyBoard(id: string, width: 4 = 4, height = 3): Board {
+  private createEmptyBoard(id: string, width: 4 = 4, initialRowCount = 3): Board {
+    const rows: Row[] = [];
     const cells: Cell[] = [];
-    for (let y = 0; y < height; y++) {
+
+    // Create rows with stable IDs and integer order
+    for (let i = 0; i < initialRowCount; i++) {
+      const rowId = `row-${id}-${i}`;
+      rows.push({
+        id: rowId,
+        order: i,
+        createdAt: new Date().toISOString(),
+      });
+
+      // Create 4 empty cells for this row
       for (let x = 0; x < width; x++) {
-        cells.push({ x, y, tile: null });
+        cells.push({ x, rowId, tile: null });
       }
     }
 
@@ -71,7 +83,7 @@ export class BoardStore {
       id,
       version: 0,
       width: 4,
-      height,
+      rows,
       cells,
       updatedAt: new Date().toISOString(),
       updatedBy: 'system',
@@ -130,18 +142,32 @@ export class BoardStore {
   }
 
   /**
-   * Update cells after tile placement
+   * Update cells after tile placement using rowId-based coordinates
    */
   updateCellsAfterPlacement(board: Board, tile: Tile): Board {
     if (!tile.position) return board;
 
     const tilePos = tile.position;
+
+    // Find the starting row by rowId
+    const startRow = board.rows.find(r => r.id === tilePos.rowId);
+    if (!startRow) {
+      console.warn(`Row ${tilePos.rowId} not found`);
+      return board;
+    }
+
+    // Get rows sorted by order to determine which rows the tile spans
+    const sortedRows = [...board.rows].sort((a, b) => a.order - b.order);
+    const startRowIndex = sortedRows.findIndex(r => r.id === startRow.id);
+    const rowsToOccupy = sortedRows.slice(startRowIndex, startRowIndex + tile.size.height);
+
+    const occupiedRowIds = new Set(rowsToOccupy.map(r => r.id));
+
     const updatedCells = board.cells.map((cell) => {
       const isOccupied =
         cell.x >= tilePos.x &&
         cell.x < tilePos.x + tile.size.width &&
-        cell.y >= tilePos.y &&
-        cell.y < tilePos.y + tile.size.height;
+        occupiedRowIds.has(cell.rowId);
 
       if (isOccupied) {
         return { ...cell, tile };
@@ -175,33 +201,47 @@ export class BoardStore {
   }
 
   /**
-   * Check if a position is valid for tile placement
+   * Check if a position is valid for tile placement using rowId
    */
   canPlaceTile(
     board: Board,
-    position: { x: number; y: number },
+    position: { x: number; rowId: string },
     size: { width: number; height: number },
     excludeTileId?: string,
   ): boolean {
-    // Check bounds
-    if (position.x < 0 || position.x >= board.width || position.y < 0) {
+    // Check x bounds
+    if (position.x < 0 || position.x >= board.width) {
       return false;
     }
 
-    const bottomRight = {
-      x: position.x + size.width - 1,
-      y: position.y + size.height - 1,
-    };
-
-    if (bottomRight.x >= board.width || bottomRight.y >= board.height) {
+    // Check if starting row exists
+    const startRow = board.rows.find(r => r.id === position.rowId);
+    if (!startRow) {
       return false;
     }
 
-    // Check if cells are empty (or occupied by the tile being resized)
-    for (let dy = 0; dy < size.height; dy++) {
+    // Get sorted rows to check if we have enough rows for tile height
+    const sortedRows = [...board.rows].sort((a, b) => a.order - b.order);
+    const startRowIndex = sortedRows.findIndex(r => r.id === startRow.id);
+
+    // Check if there are enough rows below the starting row
+    if (startRowIndex + size.height > sortedRows.length) {
+      return false;
+    }
+
+    const rowsToOccupy = sortedRows.slice(startRowIndex, startRowIndex + size.height);
+    const occupiedRowIds = rowsToOccupy.map(r => r.id);
+
+    // Check x bounds (rightmost position)
+    if (position.x + size.width > board.width) {
+      return false;
+    }
+
+    // Check if all cells are empty (or occupied by the tile being resized)
+    for (const rowId of occupiedRowIds) {
       for (let dx = 0; dx < size.width; dx++) {
         const cell = board.cells.find(
-          (c) => c.x === position.x + dx && c.y === position.y + dy,
+          (c) => c.x === position.x + dx && c.rowId === rowId,
         );
         if (!cell) return false;
 
@@ -215,25 +255,95 @@ export class BoardStore {
   }
 
   /**
-   * Expand board height if needed
+   * Apply a row diff to board state
+   * Handles INSERT_ROW, REMOVE_ROW, and REORDER_ROW operations
    */
-  expandBoardIfNeeded(board: Board, requiredHeight: number): Board {
-    if (requiredHeight <= board.height) {
-      return board;
+  private applyRowDiff(board: Board, diff: RowDiff): Board {
+    // Handle INSERT_ROW: Add new row and create empty cells
+    if (diff.operationType === 'INSERT_ROW' && diff.after) {
+      const newRow: Row = {
+        id: diff.rowId,
+        order: diff.after.order,
+        createdAt: new Date().toISOString(),
+      };
+
+      // Insert into rows array and sort by order
+      const updatedRows = [...board.rows, newRow].sort((a, b) => a.order - b.order);
+
+      // Create 4 empty cells for the new row (board is always 4 cells wide)
+      const newCells: Cell[] = [
+        { x: 0, rowId: diff.rowId, tile: null },
+        { x: 1, rowId: diff.rowId, tile: null },
+        { x: 2, rowId: diff.rowId, tile: null },
+        { x: 3, rowId: diff.rowId, tile: null },
+      ];
+
+      return {
+        ...board,
+        rows: updatedRows,
+        cells: [...board.cells, ...newCells],
+      };
     }
 
-    const additionalCells: Cell[] = [];
-    for (let y = board.height; y < requiredHeight; y++) {
-      for (let x = 0; x < board.width; x++) {
-        additionalCells.push({ x, y, tile: null });
+    // Handle REMOVE_ROW: Remove row and all its cells
+    if (diff.operationType === 'REMOVE_ROW' && diff.before) {
+      const updatedRows = board.rows.filter((r) => r.id !== diff.rowId);
+      const updatedCells = board.cells.filter((c) => c.rowId !== diff.rowId);
+
+      // Move tiles from removed row to pool (set boardId=null, position=null)
+      const tilesInRow = board.cells
+        .filter((c) => c.rowId === diff.rowId && c.tile !== null)
+        .map((c) => c.tile!.id);
+
+      for (const tileId of tilesInRow) {
+        const tile = this.getTile(tileId);
+        if (tile) {
+          this.updateTile({ ...tile, boardId: null, position: null });
+        }
       }
+
+      return {
+        ...board,
+        rows: updatedRows,
+        cells: updatedCells,
+      };
     }
 
-    return {
-      ...board,
-      height: requiredHeight,
-      cells: [...board.cells, ...additionalCells],
-    };
+    // Handle REORDER_ROW: Update row order
+    if (diff.operationType === 'REORDER_ROW' && diff.after) {
+      const updatedRows = board.rows
+        .map((r) => (r.id === diff.rowId ? { ...r, order: diff.after!.order } : r))
+        .sort((a, b) => a.order - b.order);
+
+      return {
+        ...board,
+        rows: updatedRows,
+      };
+    }
+
+    return board;
+  }
+
+  /**
+   * Rebalance row order to normalize fractional values
+   * Returns diffs for REORDER_ROW operations
+   */
+  rebalanceRowOrder(board: Board): RowDiff[] {
+    const diffs: RowDiff[] = [];
+    const sortedRows = [...board.rows].sort((a, b) => a.order - b.order);
+
+    sortedRows.forEach((row, index) => {
+      if (row.order !== index) {
+        diffs.push({
+          rowId: row.id,
+          before: { order: row.order },
+          after: { order: index },
+          operationType: 'REORDER_ROW',
+        });
+      }
+    });
+
+    return diffs;
   }
 
   /**
@@ -292,11 +402,12 @@ export class BoardStore {
   /**
    * Apply a diff to the board with version checking and history tracking
    * This is the core method for the diff-based architecture
+   * Supports both TileDiff and RowDiff operations
    */
   applyDiff(
     boardId: string,
     expectedVersion: number,
-    diff: TileDiff,
+    diff: Diff,
   ): DiffMutationResponse {
     const current = this.store.boards.get(boardId);
     if (!current) {
@@ -319,8 +430,10 @@ export class BoardStore {
     const newBoard = this.applyDiffToBoard(current.board, diff);
     console.log(`[applyDiff] After applyDiffToBoard - New version: ${newBoard.version}`);
 
-    // CRITICAL FIX: Update the tile object itself
-    this.updateTileFromDiff(boardId, diff);
+    // CRITICAL FIX: Update the tile object itself (only for TileDiff)
+    if ('tileId' in diff) {
+      this.updateTileFromDiff(boardId, diff as TileDiff);
+    }
 
     let newHistory = [...current.history, diff];
 
@@ -341,31 +454,43 @@ export class BoardStore {
 
   /**
    * Apply a diff to board state (mirrors client-side logic)
-   * Handles insert, delete, and update operations
+   * Handles both tile and row operations
    */
-  private applyDiffToBoard(board: Board, diff: TileDiff): Board {
+  private applyDiffToBoard(board: Board, diff: Diff): Board {
     console.log(`[applyDiffToBoard] Input board version: ${board.version}`);
     const newBoard = { ...board, version: board.version + 1, updatedAt: new Date().toISOString() };
     console.log(`[applyDiffToBoard] Output board version: ${newBoard.version}`);
 
+    // Check if this is a RowDiff by looking at operationType
+    if (
+      diff.operationType === 'INSERT_ROW' ||
+      diff.operationType === 'REMOVE_ROW' ||
+      diff.operationType === 'REORDER_ROW'
+    ) {
+      return this.applyRowDiff(newBoard, diff as RowDiff);
+    }
+
+    // Handle TileDiff operations
+    const tileDiff = diff as TileDiff;
+
     // Handle delete operation (after = null)
-    if (diff.after === null) {
-      return this.clearCellsForTile(newBoard, diff.tileId);
+    if (tileDiff.after === null) {
+      return this.clearCellsForTile(newBoard, tileDiff.tileId);
     }
 
     // Handle insert operation (before = null)
-    if (diff.before === null) {
+    if (tileDiff.before === null) {
       const tile: Tile = {
-        id: diff.tileId,
-        ...(diff.after as any),
+        id: tileDiff.tileId,
+        ...(tileDiff.after as any),
       };
 
-      // Expand board if needed
+      // Validate that target row exists
       if (tile.position) {
-        const requiredHeight = tile.position.y + tile.size.height;
-        if (requiredHeight > newBoard.height) {
-          const expanded = this.expandBoardIfNeeded(newBoard, requiredHeight);
-          return this.updateCellsAfterPlacement(expanded, tile);
+        const targetRow = newBoard.rows.find((r) => r.id === tile.position!.rowId);
+        if (!targetRow) {
+          console.warn(`Cannot place tile ${tileDiff.tileId}: row ${tile.position.rowId} not found`);
+          return board;
         }
       }
 
@@ -374,25 +499,26 @@ export class BoardStore {
 
     // Handle update operation (resize or move)
     // First clear old position
-    let updated = this.clearCellsForTile(newBoard, diff.tileId);
+    let updated = this.clearCellsForTile(newBoard, tileDiff.tileId);
 
     // Get the tile and merge with after state
-    const currentTile = this.getTile(diff.tileId);
+    const currentTile = this.getTile(tileDiff.tileId);
     if (!currentTile) {
-      console.warn(`Tile ${diff.tileId} not found`);
+      console.warn(`Tile ${tileDiff.tileId} not found`);
       return board;
     }
 
     const updatedTile: Tile = {
       ...currentTile,
-      ...(diff.after as any),
+      ...(tileDiff.after as any),
     };
 
-    // Expand board if needed
+    // Validate that target row exists
     if (updatedTile.position) {
-      const requiredHeight = updatedTile.position.y + updatedTile.size.height;
-      if (requiredHeight > updated.height) {
-        updated = this.expandBoardIfNeeded(updated, requiredHeight);
+      const targetRow = updated.rows.find((r) => r.id === updatedTile.position!.rowId);
+      if (!targetRow) {
+        console.warn(`Cannot update tile ${tileDiff.tileId}: row ${updatedTile.position.rowId} not found`);
+        return board;
       }
     }
 

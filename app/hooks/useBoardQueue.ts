@@ -88,8 +88,8 @@
 
 import React, { useEffect, useState } from "react";
 import { useFetcher, useLoaderData } from "react-router";
-import type { Board, Dimensions, Imprint, Position, Tile } from "~/types/board";
-import type { ApplyDiffInput, TileDiff } from "~/types/diff";
+import type { Board, Dimensions, Imprint, Position, Row, Tile } from "~/types/board";
+import type { ApplyDiffInput, Diff, RowDiff, TileDiff } from "~/types/diff";
 import type { loader } from "~/routes/board.$boardId";
 import type { action } from "~/routes/demo/queue/board.$boardId";
 import { useHistory } from "./useHistory";
@@ -97,6 +97,7 @@ import {
   applyDiff,
   createPlaceTileDiff,
   createResizeTileDiff,
+  invertDiff,
   stripTypename,
 } from "~/utils/diff";
 
@@ -156,7 +157,7 @@ interface QueueContext {
  */
 interface QueuedOperation {
   id: string; // Unique identifier for tracking and removal
-  diff: TileDiff; // The operation to execute
+  diff: Diff; // The operation to execute (TileDiff or RowDiff)
   status: OperationStatus;
   source: "USER" | "UNDO" | "REDO"; // Determines history behavior
 }
@@ -166,7 +167,7 @@ interface QueuedOperation {
  */
 interface UseBoardQueueOptions {
   boardId: string;
-  onConflict?: (serverBoard: Board, serverHistory: TileDiff[]) => void;
+  onConflict?: (serverBoard: Board, serverHistory: Diff[]) => void;
 }
 
 /* ============================================================================
@@ -175,31 +176,50 @@ interface UseBoardQueueOptions {
 
 /**
  * Apply a diff to an imprint (board + pool)
- * Updates both board state and pool based on before/after null values
+ * Updates both board state and pool based on diff type
+ *
+ * For TileDiff:
+ * - before=null: tile added to board, remove from pool
+ * - after=null: tile removed from board, add back to pool
+ * - both present: tile moved/resized, pool unchanged
+ *
+ * For RowDiff:
+ * - Pool unchanged (rows don't affect tile availability)
+ * - Only board structure changes
  *
  * @param imprint - Current imprint state
- * @param diff - Diff to apply
+ * @param diff - Diff to apply (TileDiff or RowDiff)
  * @returns New imprint with diff applied
  */
-function applyDiffToImprint(imprint: Imprint, diff: TileDiff): Imprint {
-  // Update pool based on before/after state
-  // The operationType field is descriptive, but before/after null values determine behavior
+function applyDiffToImprint(imprint: Imprint, diff: Diff): Imprint {
   let newPool = imprint.pool;
 
-  if (diff.after === null) {
-    // Delete operation: tile removed from board, add back to pool
-    const tile: Tile = {
-      id: diff.tileId,
-      boardId: null,
-      position: null,
-      size: diff.before?.size as any,
-    };
-    newPool = [...imprint.pool, tile];
-  } else if (diff.before === null) {
-    // Insert operation: tile added to board, remove from pool
-    newPool = imprint.pool.filter((t) => t.id !== diff.tileId);
+  // Only TileDiff operations affect the pool
+  if (
+    diff.operationType === "PLACE_TILE" ||
+    diff.operationType === "RESIZE_TILE" ||
+    diff.operationType === "REMOVE_TILE" ||
+    diff.operationType === "SWAP_TILES"
+  ) {
+    const tileDiff = diff as TileDiff;
+
+    if (tileDiff.after === null) {
+      // Delete operation: tile removed from board, add back to pool
+      const tile: Tile = {
+        id: tileDiff.tileId,
+        boardId: null,
+        position: null,
+        size: tileDiff.before?.size as any,
+      };
+      newPool = [...imprint.pool, tile];
+    } else if (tileDiff.before === null) {
+      // Insert operation: tile added to board, remove from pool
+      newPool = imprint.pool.filter((t) => t.id !== tileDiff.tileId);
+    }
+    // Update operations (resize/move) don't affect pool
   }
-  // Update operations (resize/move) don't affect pool
+
+  // RowDiff operations (INSERT_ROW, REMOVE_ROW, REORDER_ROW) don't affect pool
 
   // Apply diff to board
   const newBoard = applyDiff(imprint.board, diff, newPool);
@@ -351,12 +371,7 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
     const input: ApplyDiffInput = {
       imprintId: boardId,
       version: queueContextRef.current.latestVersion, // ⚠️ CRITICAL: Use ref to avoid stale closure!
-      diff: {
-        tileId: operation.diff.tileId,
-        before: stripTypename(operation.diff.before),
-        after: stripTypename(operation.diff.after),
-        operationType: operation.diff.operationType,
-      },
+      diff: stripTypename(operation.diff) as Diff, // Strip __typename from entire diff
     };
 
     devLog("[useBoardQueue] processOperation:", {
@@ -558,11 +573,11 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
    * This is synchronous - user sees instant feedback
    * Optimistic state is computed automatically from queue in useMemo
    *
-   * @param diff - Diff to enqueue
+   * @param diff - Diff to enqueue (TileDiff or RowDiff)
    * @param source - Source of operation (USER, UNDO, or REDO)
    */
   const enqueueOperation = (
-    diff: TileDiff,
+    diff: Diff,
     source: "USER" | "UNDO" | "REDO" = "USER",
   ) => {
     // Add USER operations to history immediately (optimistic history)
@@ -634,11 +649,7 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
       historyManager.history.past[historyManager.history.past.length - 1];
 
     // Invert the diff (swap before and after)
-    const invertedDiff: TileDiff = {
-      ...diffToUndo,
-      before: diffToUndo.after,
-      after: diffToUndo.before,
-    };
+    const invertedDiff = invertDiff(diffToUndo);
 
     // Update history immediately (shift past -> future)
     // This is reflected in UI immediately
@@ -647,6 +658,81 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
     // Enqueue the inverted operation as UNDO to send to server
     // (won't be added to history again because source !== "USER")
     enqueueOperation(invertedDiff, "UNDO");
+  };
+
+  /**
+   * Insert a new row into the board
+   *
+   * @param afterRowId - ID of the row after which to insert (null = insert at beginning)
+   */
+  const insertRow = (afterRowId: string | null) => {
+    // Generate new row ID
+    const newRowId = crypto.randomUUID();
+
+    // Determine order for new row
+    let newOrder: number;
+    if (afterRowId === null) {
+      // Insert at beginning
+      const firstRow = optimisticImprint.board.rows[0];
+      newOrder = firstRow ? firstRow.order - 1 : 0;
+    } else {
+      // Find the row to insert after
+      const afterRow = optimisticImprint.board.rows.find((r) => r.id === afterRowId);
+      if (!afterRow) {
+        console.warn(`Cannot insert row: row ${afterRowId} not found`);
+        return;
+      }
+
+      // Find the next row
+      const sortedRows = [...optimisticImprint.board.rows].sort(
+        (a, b) => a.order - b.order,
+      );
+      const afterIndex = sortedRows.findIndex((r) => r.id === afterRowId);
+      const nextRow = sortedRows[afterIndex + 1];
+
+      // Calculate new order (fractional between afterRow and nextRow)
+      if (nextRow) {
+        newOrder = (afterRow.order + nextRow.order) / 2;
+      } else {
+        // Insert at end
+        newOrder = afterRow.order + 1;
+      }
+    }
+
+    // Create INSERT_ROW diff
+    const diff: RowDiff = {
+      rowId: newRowId,
+      before: null,
+      after: { order: newOrder },
+      operationType: "INSERT_ROW",
+    };
+
+    enqueueOperation(diff);
+  };
+
+  /**
+   * Remove a row from the board
+   * Tiles on the row will be moved to pool by the server
+   *
+   * @param rowId - ID of the row to remove
+   */
+  const removeRow = (rowId: string) => {
+    // Find the row to remove
+    const row = optimisticImprint.board.rows.find((r) => r.id === rowId);
+    if (!row) {
+      console.warn(`Cannot remove row: row ${rowId} not found`);
+      return;
+    }
+
+    // Create REMOVE_ROW diff
+    const diff: RowDiff = {
+      rowId,
+      before: { order: row.order },
+      after: null,
+      operationType: "REMOVE_ROW",
+    };
+
+    enqueueOperation(diff);
   };
 
   /**
@@ -693,9 +779,13 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
     // Status
     conflictMessage,
 
-    // Operations
+    // Tile operations
     placeTile,
     resizeTile,
+
+    // Row operations
+    insertRow,
+    removeRow,
 
     // History (undo/redo go through queue naturally)
     undo,
