@@ -1,4 +1,4 @@
-import type { Tile, Board } from "./board"
+import type { Tile, Board, Imprint } from "./board"
 
 /**
  * Supported operation types for tile modifications
@@ -59,5 +59,39 @@ export interface DiffMutationResponse {
 	ok: boolean
 	latestVersion?: number
 	latestState?: Board
+	latestHistory?: TileDiff[]
+}
+
+/**
+ * Input for applyDiff GraphQL mutation (BFF pattern)
+ *
+ * This matches the API GraphQL schema for applying diffs to imprints.
+ * Used by BFF action to communicate with GraphQL API.
+ *
+ * @property imprintId - ID of the imprint (board) to modify
+ * @property version - Expected version for optimistic concurrency control
+ * @property diff - The diff to apply
+ */
+export interface ApplyDiffInput {
+	imprintId: string
+	version: number
+	diff: TileDiff
+}
+
+/**
+ * Response from applyDiff GraphQL mutation (BFF pattern)
+ *
+ * This matches the API GraphQL response for diff mutations.
+ * Returned by BFF action to the client hook.
+ *
+ * @property ok - Whether the operation succeeded
+ * @property latestVersion - Current version on server
+ * @property latestImprint - Full imprint state (board + pool), present on conflict or success
+ * @property latestHistory - History stack, present on conflict
+ */
+export interface ApplyDiffResponse {
+	ok: boolean
+	latestVersion?: number
+	latestImprint?: Imprint
 	latestHistory?: TileDiff[]
 }

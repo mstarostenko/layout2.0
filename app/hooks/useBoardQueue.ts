@@ -1,96 +1,97 @@
 /**
- * =============================================================================
  * useBoardQueue - Operation Queue for Sequential Execution & Conflict Resolution
- * =============================================================================
  *
- * ARCHITECTURE OVERVIEW:
- * ----------------------
- * This hook implements a client-side operation queue that ensures sequential
- * execution of board mutations while providing instant optimistic UI updates.
+ * Mirrors the architecture of useTodoQueue but for Board domain.
+ * Implements queue-based optimistic updates with sequential execution.
  *
- * ┌─────────────────────────────────────────────────────────────────────┐
- * │                         POSITIVE PATH FLOW                           │
- * ├─────────────────────────────────────────────────────────────────────┤
- * │                                                                       │
- * │  1. User Action (placeTile/resizeTile/undo/redo)                    │
- * │     ↓                                                                 │
- * │  2. enqueueOperation(diff, source)                                   │
- * │     • Add operation to queue (status: PENDING)                       │
- * │     • Add to history immediately (if source = USER)                  │
- * │     ↓                                                                 │
- * │  3. useMemo: Compute Optimistic State                               │
- * │     • Apply ALL pending/processing diffs to base imprint            │
- * │     • User sees changes INSTANTLY                                    │
- * │     ↓                                                                 │
- * │  4. useEffect: Queue Processor                                       │
- * │     • Pick first PENDING operation                                   │
- * │     • Mark as PROCESSING                                             │
- * │     • Call GraphQL mutation                                          │
- * │     ↓                                                                 │
- * │  5. GraphQL Response (ok: true)                                      │
- * │     • Update imprint with server version                             │
- * │     • Remove operation from queue                                    │
- * │     • Process next operation                                         │
- * │                                                                       │
- * │  ✅ Result: UI updated optimistically, server state synced           │
- * │                                                                       │
- * └─────────────────────────────────────────────────────────────────────┘
+ * ## Key Features
+ * - Sequential FIFO execution (one operation at a time)
+ * - Optimistic UI via useMemo (instant feedback)
+ * - Version-based Optimistic Concurrency Control (OCC)
+ * - Conflict resolution (clear queue on version mismatch)
+ * - Race condition prevention via ref guards
+ * - Undo/redo support with diff-based history
  *
- * ┌─────────────────────────────────────────────────────────────────────┐
- * │                       CONFLICT PATH FLOW                             │
- * ├─────────────────────────────────────────────────────────────────────┤
- * │                                                                       │
- * │  1-4. Same as Positive Path                                          │
- * │     ↓                                                                 │
- * │  5. GraphQL Response (ok: false) - Version Mismatch!                │
- * │     • Server was modified by another user                            │
- * │     • Server returns latestImprint & latestHistory                   │
- * │     ↓                                                                 │
- * │  6. handleConflict()                                                 │
- * │     • Clear ENTIRE queue (discard all pending operations)           │
- * │     • Reset imprint to server state                                  │
- * │     • Reset history to server history                                │
- * │     • Show conflict notification toast                               │
- * │     ↓                                                                 │
- * │  ❌ Result: User's pending changes reverted, board shows server truth │
- * │                                                                       │
- * └─────────────────────────────────────────────────────────────────────┘
+ * ## Architecture: Client → BFF → API
+ * ```
+ * useBoardQueue Hook
+ *     ↓ useFetcher().submit()
+ * Route Action (BFF layer)
+ *     ↓ graphqlRequest()
+ * NestJS GraphQL API
+ * ```
  *
- * KEY FEATURES:
- * -------------
- * • Sequential Execution: Operations execute one-at-a-time (prevents race conditions)
- * • Optimistic Updates: Instant UI feedback via useMemo-computed state
- * • Conflict Resolution: Clear queue on version mismatch, reset to server state
- * • Undo/Redo Support: Undo/redo operations enqueued like regular operations
- * • Finite History: Operations added to history immediately, not on completion
+ * ## Data Flow
+ * ```
+ * User Action (placeTile/resizeTile/etc)
+ *     ↓
+ * enqueueOperation(diff)
+ *     ├→ Add to queue as PENDING
+ *     ├→ Add to history (if USER source)
+ *     └→ Trigger optimistic UI update (useMemo)
+ *     ↓
+ * Queue Processor (useEffect - watches queue)
+ *     ├→ Check ref guard (prevent double-processing)
+ *     ├→ Check isProcessing (wait for fetcher)
+ *     ├→ Mark first PENDING op as PROCESSING
+ *     └→ Call processOperation()
+ *     ↓
+ * processOperation()
+ *     ├→ Build FormData with diff + version (from ref!)
+ *     └→ Submit via fetcher.submit() → BFF action
+ *     ↓
+ * Response Watcher (useEffect - watches fetcher.state)
+ *     ├→ Wait for fetcher.state === "idle"
+ *     ├→ Deduplicate response (check lastProcessedResponseId)
+ *     ├→ Validate response has 'ok' field
+ *     └→ Route to handler:
+ *         ├→ handleSuccessResponse()
+ *         │   ├→ Update imprint state + ref version
+ *         │   ├→ Remove operation from queue
+ *         │   └→ Clear ref guard → next operation starts
+ *         │
+ *         ├→ handleConflictResponse()
+ *         │   ├→ Clear ENTIRE queue
+ *         │   ├→ Reset to server state + version
+ *         │   └→ Clear ref guard
+ *         │
+ *         └→ handleErrorResponse()
+ *             ├→ Clear queue
+ *             ├→ Show error message
+ *             └→ Clear ref guard
+ * ```
  *
- * DATA STRUCTURES:
- * ----------------
- * • QueuedOperation: { id, diff, status, source }
- *   - id: Unique identifier for tracking/removal
- *   - diff: TileDiff with before/after state
- *   - status: PENDING → PROCESSING → (removed on success)
- *   - source: USER | UNDO | REDO (determines history behavior)
+ * ## Race Condition Prevention
  *
- * • Imprint: { board, pool }
- *   - board: Current board state with version number
- *   - pool: Available tiles not placed on board
+ * Uses `queueContextRef` (synchronous ref) instead of state to prevent:
+ * 1. Double-processing: Check `processingOpId` FIRST before starting operation
+ * 2. Stale versions: Track `latestVersion` synchronously for correct OCC
+ * 3. Duplicate responses: Deduplicate via `lastProcessedResponseId`
  *
- * CRITICAL INVARIANTS:
- * --------------------
- * 1. Always use imprint.board.version (server version), never optimistic version
- * 2. Only one operation PROCESSING at a time (isProcessing semaphore)
- * 3. USER operations add to history immediately when enqueued
- * 4. UNDO/REDO operations modify history but don't re-add to history on completion
- * 5. On conflict: clear queue BEFORE resetting isProcessing flag
+ * Why refs? State updates are batched in React 19. When `fetcher.submit()`
+ * triggers re-render, state may not commit before Queue Processor runs again,
+ * causing duplicate submissions. Refs update synchronously (immediately).
  *
+ * ## State Machine
+ * ```
+ * PENDING → PROCESSING → removed
+ *    ↑           ↓
+ *    └─────(on error/conflict, clear all)
+ * ```
+ *
+ * ## Imprint Structure
+ * Board uses Imprint {board, pool} instead of simple list:
+ * - board: Current board state with version and cells
+ * - pool: Available tiles not placed on board
+ * Optimistic updates affect both board and pool simultaneously.
  */
 
 import React, { useEffect, useState } from "react";
-import { useLoaderData } from "react-router";
+import { useFetcher, useLoaderData } from "react-router";
 import type { Board, Dimensions, Imprint, Position, Tile } from "~/types/board";
-import type { TileDiff } from "~/types/diff";
+import type { ApplyDiffInput, TileDiff } from "~/types/diff";
 import type { loader } from "~/routes/board.$boardId";
+import type { action } from "~/routes/demo/queue/board.$boardId";
 import { useHistory } from "./useHistory";
 import {
   applyDiff,
@@ -98,12 +99,57 @@ import {
   createResizeTileDiff,
   stripTypename,
 } from "~/utils/diff";
-import { graphqlRequest } from "~/server/graphql";
-import { APPLY_DIFF_MUTATION } from "~/graphql/queries";
+
+/* ============================================================================
+   DEV UTILITIES
+============================================================================ */
+
+/**
+ * Development-only logging utility
+ * Logs are stripped from production builds
+ */
+const devLog = (message: string, data?: unknown) => {
+  if (import.meta.env.DEV) {
+    // biome-ignore lint/suspicious/noConsole: Dev-only logging
+    console.log(message, data);
+  }
+};
 
 /* ============================================================================
    TYPES
 ============================================================================ */
+
+/**
+ * Operation status in the queue state machine
+ *
+ * State transitions:
+ * - PENDING → PROCESSING (when picked up by queue processor)
+ * - PROCESSING → removed (when response received from server)
+ */
+enum OperationStatus {
+  PENDING = "PENDING",
+  PROCESSING = "PROCESSING",
+}
+
+/**
+ * Queue context holds synchronous state for race condition prevention.
+ *
+ * Why refs instead of state?
+ * - State updates are async (batched in React 19)
+ * - Refs update synchronously (immediately)
+ * - Critical for preventing double-processing when fetcher.submit()
+ *   triggers re-render before state commits
+ *
+ * Fields:
+ * - latestVersion: Track board version synchronously for correct OCC
+ * - processingOpId: Guard against processing multiple ops simultaneously
+ * - lastProcessedResponseId: Prevent re-processing same fetcher.data
+ */
+interface QueueContext {
+  latestVersion: number;
+  processingOpId: string | null;
+  lastProcessedResponseId: string | null;
+}
 
 /**
  * Queued operation awaiting execution
@@ -111,7 +157,7 @@ import { APPLY_DIFF_MUTATION } from "~/graphql/queries";
 interface QueuedOperation {
   id: string; // Unique identifier for tracking and removal
   diff: TileDiff; // The operation to execute
-  status: "PENDING" | "PROCESSING";
+  status: OperationStatus;
   source: "USER" | "UNDO" | "REDO"; // Determines history behavior
 }
 
@@ -186,14 +232,24 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
   // Get data from loader (server-side fetched)
   const loaderData = useLoaderData<typeof loader>();
 
+  // BFF fetcher for submitting operations to action
+  const fetcher = useFetcher<typeof action>();
+
+  // Queue context - consolidates all synchronous state tracking
+  const queueContextRef = React.useRef<QueueContext>({
+    latestVersion: loaderData.imprint.board.version,
+    processingOpId: null,
+    lastProcessedResponseId: null,
+  });
+
   // Server state (source of truth)
   const [imprint, setImprint] = useState<Imprint>(loaderData.imprint);
 
   // Operation queue (FIFO)
   const [queue, setQueue] = useState<QueuedOperation[]>([]);
 
-  // Processing flag (prevents concurrent processing)
-  const [isProcessing, setIsProcessing] = useState(false);
+  // Processing flag computed from fetcher state (prevents concurrent processing)
+  const isProcessing = fetcher.state !== "idle";
 
   // Conflict message for UI
   const [conflictMessage, setConflictMessage] = useState<string | null>(null);
@@ -207,7 +263,11 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
   // This runs on every render when queue changes
   const optimisticImprint = React.useMemo(() => {
     const pendingDiffs = queue
-      .filter((op) => op.status === "PENDING" || op.status === "PROCESSING")
+      .filter(
+        (op) =>
+          op.status === OperationStatus.PENDING ||
+          op.status === OperationStatus.PROCESSING,
+      )
       .map((op) => op.diff);
 
     let result = imprint;
@@ -237,16 +297,33 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 	======================================================================== */
 
   /**
-   * Queue processor - runs whenever queue or isProcessing changes
+   * Queue processor - runs whenever queue changes
    * Picks up the first PENDING operation and processes it
+   *
+   * CRITICAL: Uses ref guard to prevent race conditions from React state batching
    */
+  // biome-ignore lint/correctness/useExhaustiveDependencies: processOperation and fetcher.state are intentionally not in deps
   useEffect(() => {
-    const pendingOps = queue.filter((op) => op.status === "PENDING");
+    const pendingOps = queue.filter((op) => op.status === OperationStatus.PENDING);
+
+    // CRITICAL: Check ref guard FIRST before any other checks
+    // This prevents race condition when fetcher.submit() triggers re-render
+    if (queueContextRef.current.processingOpId !== null) {
+      devLog(
+        "[Queue Processor] BLOCKED by ref guard:",
+        queueContextRef.current.processingOpId,
+      );
+      return;
+    }
 
     // Don't process if already processing or no pending ops
     if (isProcessing || pendingOps.length === 0) {
       return;
     }
+
+    // Mark as processing IMMEDIATELY in ref (synchronous!)
+    queueContextRef.current.processingOpId = pendingOps[0].id;
+    devLog("[Queue Processor] Setting ref guard:", pendingOps[0].id);
 
     // Process first pending operation
     processOperation(pendingOps[0]);
@@ -258,88 +335,45 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 
   /**
    * Process a single operation from the queue
-   * Sends GraphQL mutation and handles success/conflict
+   * Submits operation to BFF action via fetcher
    *
    * @param operation - Operation to process
    */
-  const processOperation = async (operation: QueuedOperation) => {
-    setIsProcessing(true);
-
+  const processOperation = (operation: QueuedOperation) => {
     // Mark operation as PROCESSING in queue
     setQueue((prev) =>
       prev.map((op) =>
-        op.id === operation.id ? { ...op, status: "PROCESSING" as const } : op,
+        op.id === operation.id ? { ...op, status: OperationStatus.PROCESSING } : op,
       ),
     );
 
-    try {
-      const response = await graphqlRequest<{ applyDiff: any }>(
-        APPLY_DIFF_MUTATION,
-        {
-          input: {
-            imprintId: boardId,
-            version: imprint.board.version, // ⚠️ CRITICAL: Use server version!
-            diff: {
-              tileId: operation.diff.tileId,
-              before: stripTypename(operation.diff.before),
-              after: stripTypename(operation.diff.after),
-              operationType: operation.diff.operationType,
-            },
-          },
-        },
-      );
+    // Build input for BFF action
+    const input: ApplyDiffInput = {
+      imprintId: boardId,
+      version: queueContextRef.current.latestVersion, // ⚠️ CRITICAL: Use ref to avoid stale closure!
+      diff: {
+        tileId: operation.diff.tileId,
+        before: stripTypename(operation.diff.before),
+        after: stripTypename(operation.diff.after),
+        operationType: operation.diff.operationType,
+      },
+    };
 
-      // SUCCESS PATH
-      if (response.applyDiff.ok) {
-        // Check if operation is still in queue (might have been cancelled by user)
-        setQueue((prev) => {
-          const stillInQueue = prev.some((op) => op.id === operation.id);
+    devLog("[useBoardQueue] processOperation:", {
+      operationId: operation.id,
+      diffType: operation.diff.operationType,
+      versionUsed: queueContextRef.current.latestVersion,
+      queueLength: queue.length,
+    });
 
-          if (!stillInQueue) {
-            // Operation was cancelled while in flight, ignore the response
-            setIsProcessing(false);
-            return prev;
-          }
+    // Create FormData (action expects FormData)
+    const formData = new FormData();
+    formData.append("input", JSON.stringify(input));
 
-          // Operation still in queue, apply the response
-          // Update server state with new version
-          setImprint(response.applyDiff.latestImprint);
+    // Submit to BFF action via fetcher (fire-and-forget)
+    fetcher.submit(formData, { method: "POST" });
 
-          // History was already updated when operation was enqueued
-          // No need to add to history again here
-
-          // Allow next operation
-          setIsProcessing(false);
-
-          // Remove from queue
-          return prev.filter((op) => op.id !== operation.id);
-        });
-      } else {
-        // CONFLICT/FAILURE PATH (ok: false)
-        // Check if server provided latestImprint (conflict case)
-        if (response.applyDiff.latestImprint) {
-          handleConflict({
-            latestImprint: response.applyDiff.latestImprint,
-            latestHistory: response.applyDiff.latestHistory || [],
-          });
-        } else {
-          // Other failure without latestImprint
-          // Clear queue and allow retry
-          setQueue([]);
-          setIsProcessing(false);
-        }
-      }
-    } catch (error: any) {
-      // EXCEPTION PATH (network error, GraphQL error, etc)
-      // Check if error contains conflict info
-      if (error.response?.errors?.[0]?.extensions?.latestImprint) {
-        handleConflict(error.response.errors[0].extensions);
-      } else {
-        // Other errors - clear queue and reset
-        setQueue([]);
-        setIsProcessing(false);
-      }
-    }
+    // NOTE: Response handling moved to separate useEffect watching fetcher.data
   };
 
   /* ========================================================================
@@ -361,6 +395,7 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 
     // Reset to server state
     setImprint(latestImprint);
+    queueContextRef.current.latestVersion = latestImprint.board.version;
 
     // Reset history
     historyManager.resetHistory(latestImprint.board, latestHistory);
@@ -370,15 +405,149 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
       "Board was modified by another user. Your pending changes have been reverted.",
     );
 
-    // Allow new operations
-    setIsProcessing(false);
-
     // Notify parent
     onConflict?.(latestImprint.board, latestHistory);
 
     // Auto-dismiss after 5s
     setTimeout(() => setConflictMessage(null), 5000);
   };
+
+  /* ========================================================================
+	   RESPONSE HANDLERS
+	======================================================================== */
+
+  /**
+   * Handle successful operation response
+   * Updates server state with new version and removes operation from queue
+   */
+  const handleSuccessResponse = (
+    response: NonNullable<typeof fetcher.data>,
+    processingOp: QueuedOperation,
+  ) => {
+    devLog("[useBoardQueue] SUCCESS response:", {
+      operationId: processingOp.id,
+      oldVersion: queueContextRef.current.latestVersion,
+      newVersion: response.latestImprint?.board.version,
+      remainingQueue: queue.length - 1,
+    });
+
+    // Update server state with new version
+    if (response.latestImprint) {
+      setImprint(response.latestImprint);
+      queueContextRef.current.latestVersion = response.latestImprint.board.version;
+    }
+
+    // Remove operation from queue
+    setQueue((prev) => prev.filter((op) => op.id !== processingOp.id));
+
+    // Clear processing ref (allow next operation)
+    devLog("[Queue Processor] Clearing ref (SUCCESS)");
+    queueContextRef.current.processingOpId = null;
+  };
+
+  /**
+   * Handle conflict response (version mismatch)
+   * Clears entire queue and resets to server state
+   */
+  const handleConflictResponse = (
+    response: NonNullable<typeof fetcher.data>,
+    processingOp: QueuedOperation,
+  ) => {
+    // biome-ignore lint/suspicious/noConsole: Error logging
+    console.error("[useBoardQueue] CONFLICT detected:", {
+      operationId: processingOp.id,
+      clientVersion: queueContextRef.current.latestVersion,
+      serverVersion: response.latestImprint?.board.version,
+      queueLength: queue.length,
+    });
+
+    if (response.latestImprint) {
+      handleConflict({
+        latestImprint: response.latestImprint,
+        latestHistory: response.latestHistory || [],
+      });
+    } else {
+      setQueue([]);
+    }
+
+    // Clear processing ref on conflict
+    devLog("[Queue Processor] Clearing ref (CONFLICT)");
+    queueContextRef.current.processingOpId = null;
+  };
+
+  /**
+   * Handle invalid response (network error or malformed data)
+   * Clears queue and shows error message
+   */
+  const handleErrorResponse = () => {
+    // biome-ignore lint/suspicious/noConsole: Error logging
+    console.error("Invalid response from action");
+
+    setQueue([]);
+    setConflictMessage("Network error. Please try again.");
+    setTimeout(() => setConflictMessage(null), 5000);
+
+    // Clear processing ref on error
+    devLog("[Queue Processor] Clearing ref (ERROR)");
+    queueContextRef.current.processingOpId = null;
+  };
+
+  /* ========================================================================
+	   RESPONSE WATCHER
+	======================================================================== */
+
+  /**
+   * Watch for fetcher responses and route to appropriate handler
+   *
+   * This useEffect watches fetcher state and routes responses to:
+   * - handleSuccessResponse (operation succeeded)
+   * - handleConflictResponse (version mismatch)
+   * - handleErrorResponse (network or validation error)
+   */
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Handlers and queue are intentionally not in deps to prevent re-runs on every queue change
+  useEffect(() => {
+    // Only process when fetcher returns to idle with data
+    if (fetcher.state !== "idle" || !fetcher.data) {
+      return;
+    }
+
+    const response = fetcher.data;
+    const processingOp = queue.find((op) => op.status === OperationStatus.PROCESSING);
+
+    // Generate unique identifier for deduplication
+    const responseId = `${processingOp?.id || "none"}-${response?.ok}-${response?.latestImprint?.board.version}`;
+
+    devLog("[Response Watcher] Fired:", {
+      responseId,
+      lastProcessedId: queueContextRef.current.lastProcessedResponseId,
+    });
+
+    // Check for duplicate response
+    if (queueContextRef.current.lastProcessedResponseId === responseId) {
+      // biome-ignore lint/suspicious/noConsole: Warning logging
+      console.warn("[Response Watcher] DUPLICATE - already processed");
+      return;
+    }
+
+    // Check for stale response
+    if (!processingOp) {
+      // biome-ignore lint/suspicious/noConsole: Warning logging
+      console.warn("[Response Watcher] STALE DATA - no processing op");
+      return;
+    }
+
+    // Mark response as processed
+    queueContextRef.current.lastProcessedResponseId = responseId;
+
+    // Route to appropriate handler
+    if (typeof response.ok !== "boolean") {
+      handleErrorResponse();
+    } else if (response.ok) {
+      handleSuccessResponse(response, processingOp);
+    } else {
+      handleConflictResponse(response, processingOp);
+    }
+  }, [fetcher.state, fetcher.data]);
 
   /* ========================================================================
 	   ENQUEUE OPERATION
@@ -405,7 +574,7 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
     const operation: QueuedOperation = {
       id: crypto.randomUUID(),
       diff,
-      status: "PENDING",
+      status: OperationStatus.PENDING,
       source,
     };
 
@@ -505,7 +674,9 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 
   // Calculate queue length (pending + processing operations)
   const queueLength = queue.filter(
-    (op) => op.status === "PENDING" || op.status === "PROCESSING",
+    (op) =>
+      op.status === OperationStatus.PENDING ||
+      op.status === OperationStatus.PROCESSING,
   ).length;
 
   const hasQueuedOperations = queueLength > 0;

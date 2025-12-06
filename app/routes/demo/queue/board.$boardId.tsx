@@ -13,14 +13,16 @@
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors } from "@dnd-kit/core"
 import type { DragEndEvent, DragStartEvent } from "@dnd-kit/core"
 import { useState } from "react"
+import type { ShouldRevalidateFunction } from "react-router"
 import { Board } from "~/components/board/Board"
 import { TileExplorer } from "~/components/board/TileExplorer"
 import { TileItem } from "~/components/board/TileItem"
 import { ConflictToast } from "~/components/shared/ConflictToast"
-import { GET_IMPRINT_QUERY } from "~/graphql/queries"
+import { APPLY_DIFF_MUTATION, GET_IMPRINT_QUERY } from "~/graphql/queries"
 import { useBoardQueue } from "~/hooks/useBoardQueue"
 import { graphqlRequest } from "~/server/graphql"
 import type { Imprint } from "~/types/board"
+import type { ApplyDiffInput, ApplyDiffResponse } from "~/types/diff"
 export function meta({ params }: { params: { boardId: string } }) {
 	return [
 		{ title: `Queue Board ${params.boardId} | Demo` },
@@ -47,6 +49,70 @@ export async function loader({ params }: { params: { boardId: string } }) {
 		console.error("Failed to load imprint:", error)
 		throw new Response("Board not found", { status: 404 })
 	}
+}
+
+/**
+ * GraphQL mutation response wrapper
+ */
+interface ApplyDiffMutationResponse {
+	applyDiff: ApplyDiffResponse
+}
+
+/**
+ * Action: BFF layer for applying diffs to board
+ *
+ * Pattern: Client→BFF→API
+ * - Receives FormData from useFetcher
+ * - Validates input
+ * - Calls GraphQL API directly
+ * - Returns response with conflict handling
+ */
+export async function action({ request }: { request: Request }) {
+	const formData = await request.formData()
+	const inputJson = formData.get("input")
+
+	if (typeof inputJson !== "string") {
+		return new Response(JSON.stringify({ ok: false, error: "Invalid input" }), {
+			status: 400,
+			headers: { "Content-Type": "application/json" },
+		})
+	}
+
+	const input = JSON.parse(inputJson) as ApplyDiffInput
+
+	// biome-ignore lint/suspicious/noConsole: Debug logging
+	console.log("[BFF Action] Received request:", {
+		diffType: input.diff.operationType,
+		version: input.version,
+		tileId: input.diff.tileId,
+	})
+
+	// Call GraphQL API directly (no intermediate API layer)
+	const response = await graphqlRequest<ApplyDiffMutationResponse>(
+		APPLY_DIFF_MUTATION,
+		{ input },
+	)
+
+	// biome-ignore lint/suspicious/noConsole: Debug logging
+	console.log("[BFF Action] GraphQL response:", {
+		ok: response.applyDiff.ok,
+		latestVersion: response.applyDiff.latestVersion,
+		imprintVersion: response.applyDiff.latestImprint?.board.version,
+	})
+
+	return response.applyDiff
+}
+
+/**
+ * Disable automatic revalidation completely
+ *
+ * The hook manages all state updates from action responses directly.
+ * Even on conflicts, action response contains complete data (latestImprint + latestHistory),
+ * so there's no need to revalidate loader - it would create redundant server roundtrip.
+ */
+export const shouldRevalidate: ShouldRevalidateFunction = () => {
+	// Never revalidate - hook manages state from action responses
+	return false
 }
 
 export default function QueueBoardPage({ params }: { params: { boardId: string } }) {
