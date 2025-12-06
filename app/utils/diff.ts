@@ -9,15 +9,16 @@ import { updateBoardCellsAfterPlacement, updateBoardCellsAfterRemoval } from "./
 
 /**
  * Apply a row diff to board state
- * Handles INSERT_ROW, REMOVE_ROW, and REORDER_ROW operations
+ * Uses before/after structure to determine operation (operationType is just a UI label)
  *
  * @param board - Current board state
  * @param diff - Row diff to apply
  * @returns New board state with row diff applied
  */
 function applyRowDiff(board: Board, diff: RowDiff): Board {
-	// Handle INSERT_ROW: Add new row and create empty cells
-	if (diff.operationType === "INSERT_ROW" && diff.after) {
+	// INSERT operation: before=null, after=present
+	// Create new row with cells
+	if (diff.before === null && diff.after !== null) {
 		const newRow: Row = {
 			id: diff.rowId,
 			order: diff.after.order,
@@ -42,8 +43,9 @@ function applyRowDiff(board: Board, diff: RowDiff): Board {
 		}
 	}
 
-	// Handle REMOVE_ROW: Remove row and all its cells
-	if (diff.operationType === "REMOVE_ROW" && diff.before) {
+	// REMOVE operation: before=present, after=null
+	// Remove row and all its cells
+	if (diff.before !== null && diff.after === null) {
 		const updatedRows = board.rows.filter((r) => r.id !== diff.rowId)
 		const updatedCells = board.cells.filter((c) => c.rowId !== diff.rowId)
 
@@ -54,8 +56,9 @@ function applyRowDiff(board: Board, diff: RowDiff): Board {
 		}
 	}
 
-	// Handle REORDER_ROW: Update row order
-	if (diff.operationType === "REORDER_ROW" && diff.after) {
+	// UPDATE operation: before=present, after=present
+	// Update row order (rebalance)
+	if (diff.before !== null && diff.after !== null) {
 		const updatedRows = board.rows
 			.map((r) => (r.id === diff.rowId ? { ...r, order: diff.after!.order } : r))
 			.sort((a, b) => a.order - b.order)
@@ -73,15 +76,18 @@ function applyRowDiff(board: Board, diff: RowDiff): Board {
  * Apply a diff to a board state
  * Returns new board with diff applied
  *
- * Handles tile operations (TileDiff):
+ * operationType is used only for type discrimination (RowDiff vs TileDiff)
+ * Actual operation logic is determined by before/after structure:
+ *
+ * Tile operations (TileDiff):
  * - Insert: before=null, after=present (place new tile)
  * - Delete: before=present, after=null (remove tile)
  * - Update: before=present, after=present (resize/move tile)
  *
- * Handles row operations (RowDiff):
- * - INSERT_ROW: Add new row with empty cells
- * - REMOVE_ROW: Remove row and all its cells
- * - REORDER_ROW: Update row order
+ * Row operations (RowDiff):
+ * - Insert: before=null, after=present (add new row with empty cells)
+ * - Delete: before=present, after=null (remove row and all its cells)
+ * - Update: before=present, after=present (update row order/rebalance)
  *
  * @param board - Current board state
  * @param diff - Diff to apply (TileDiff or RowDiff)
@@ -89,7 +95,7 @@ function applyRowDiff(board: Board, diff: RowDiff): Board {
  * @returns New board state with diff applied
  */
 export function applyDiff(board: Board, diff: Diff, tiles: Tile[]): Board {
-	// Check if this is a RowDiff by looking at operationType
+	// Use operationType for type discrimination (is this RowDiff or TileDiff?)
 	if (
 		diff.operationType === "INSERT_ROW" ||
 		diff.operationType === "REMOVE_ROW" ||
@@ -158,6 +164,7 @@ export function applyDiff(board: Board, diff: Diff, tiles: Tile[]): Board {
 /**
  * Invert a diff for undo operation
  * Swaps before and after states
+ * operationType is preserved as it's just a UI label, not used for logic
  *
  * @param diff - Original diff to invert (TileDiff or RowDiff)
  * @returns Inverted diff

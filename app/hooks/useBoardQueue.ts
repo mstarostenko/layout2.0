@@ -219,7 +219,27 @@ function applyDiffToImprint(imprint: Imprint, diff: Diff): Imprint {
     // Update operations (resize/move) don't affect pool
   }
 
-  // RowDiff operations (INSERT_ROW, REMOVE_ROW, REORDER_ROW) don't affect pool
+  // Handle RowDiff operations that affect pool
+  if (diff.operationType === "REMOVE_ROW") {
+    const rowDiff = diff as RowDiff;
+
+    // Find all tiles in the row being removed
+    const tilesInRow = imprint.board.cells
+      .filter((c) => c.rowId === rowDiff.rowId && c.tile !== null)
+      .map((c) => c.tile!);
+
+    // Move tiles from removed row back to pool
+    if (tilesInRow.length > 0) {
+      const tilesForPool = tilesInRow.map((tile) => ({
+        ...tile,
+        boardId: null,
+        position: null,
+      }));
+      newPool = [...imprint.pool, ...tilesForPool];
+    }
+  }
+
+  // INSERT_ROW and REORDER_ROW don't affect pool
 
   // Apply diff to board
   const newBoard = applyDiff(imprint.board, diff, newPool);
