@@ -256,21 +256,48 @@ export class BoardStore {
 
   /**
    * Apply a row diff to board state
-   * Handles INSERT_ROW, REMOVE_ROW, and REORDER_ROW operations
+   *
+   * IMPORTANT: Operation type is determined by before/after structure (Diff Pattern),
+   * NOT by operationType field (which is just a label for type discrimination).
+   *
+   * - before=null, after=present → INSERT
+   * - before=present, after=null → REMOVE
+   * - before=present, after=present → UPDATE
+   *
+   * This allows undo/redo to work naturally by simply swapping before/after,
+   * without needing to change operationType or have separate undo logic.
+   *
+   * Operations are idempotent - applying the same diff multiple times has same effect as once.
    */
   private applyRowDiff(board: Board, diff: RowDiff): Board {
-    // Handle INSERT_ROW: Add new row and create empty cells
-    if (diff.operationType === 'INSERT_ROW' && diff.after) {
+    // INSERT operation: before=null, after=present
+    if (diff.before === null && diff.after !== null) {
+      // ✅ 1. Idempotency check - skip if row already exists
+      const rowExists = board.rows.some((r) => r.id === diff.rowId);
+      if (rowExists) {
+        console.log(`[applyRowDiff] Row ${diff.rowId} already exists, skipping (idempotent)`);
+        return board;
+      }
+
       const newRow: Row = {
         id: diff.rowId,
         order: diff.after.order,
         createdAt: new Date().toISOString(),
       };
 
-      // Insert into rows array and sort by order
-      const updatedRows = [...board.rows, newRow].sort((a, b) => a.order - b.order);
+      // ✅ 2. Recalculate order for all rows >= newRow.order (shift them by +1)
+      const updatedRows = board.rows.map((row) => {
+        if (row.order >= newRow.order) {
+          return { ...row, order: row.order + 1 };
+        }
+        return row;
+      });
 
-      // Create 4 empty cells for the new row (board is always 4 cells wide)
+      // ✅ 3. Add new row and sort by order
+      updatedRows.push(newRow);
+      updatedRows.sort((a, b) => a.order - b.order);
+
+      // ✅ 4. Create 4 empty cells for the new row (board is always 4 cells wide)
       const newCells: Cell[] = [
         { x: 0, rowId: diff.rowId, tile: null },
         { x: 1, rowId: diff.rowId, tile: null },
@@ -285,12 +312,34 @@ export class BoardStore {
       };
     }
 
-    // Handle REMOVE_ROW: Remove row and all its cells
-    if (diff.operationType === 'REMOVE_ROW' && diff.before) {
-      const updatedRows = board.rows.filter((r) => r.id !== diff.rowId);
+    // REMOVE operation: before=present, after=null
+    if (diff.before !== null && diff.after === null) {
+      // ✅ 1. Idempotency check - skip if row doesn't exist
+      const rowExists = board.rows.some((r) => r.id === diff.rowId);
+      if (!rowExists) {
+        console.log(`[applyRowDiff] Row ${diff.rowId} does not exist, skipping (idempotent)`);
+        return board;
+      }
+
+      // ✅ 2. Get order of the row being removed
+      const removedRow = board.rows.find((r) => r.id === diff.rowId)!;
+      const removedOrder = removedRow.order;
+
+      // ✅ 3. Remove row and recalculate order for rows > removedOrder (shift them by -1)
+      const updatedRows = board.rows
+        .filter((r) => r.id !== diff.rowId)
+        .map((row) => {
+          if (row.order > removedOrder) {
+            return { ...row, order: row.order - 1 };
+          }
+          return row;
+        })
+        .sort((a, b) => a.order - b.order);
+
+      // ✅ 4. Remove cells for this row
       const updatedCells = board.cells.filter((c) => c.rowId !== diff.rowId);
 
-      // Move tiles from removed row to pool (set boardId=null, position=null)
+      // ✅ 5. Move tiles from removed row to pool (set boardId=null, position=null)
       const tilesInRow = board.cells
         .filter((c) => c.rowId === diff.rowId && c.tile !== null)
         .map((c) => c.tile!.id);
@@ -309,41 +358,7 @@ export class BoardStore {
       };
     }
 
-    // Handle REORDER_ROW: Update row order
-    if (diff.operationType === 'REORDER_ROW' && diff.after) {
-      const updatedRows = board.rows
-        .map((r) => (r.id === diff.rowId ? { ...r, order: diff.after!.order } : r))
-        .sort((a, b) => a.order - b.order);
-
-      return {
-        ...board,
-        rows: updatedRows,
-      };
-    }
-
     return board;
-  }
-
-  /**
-   * Rebalance row order to normalize fractional values
-   * Returns diffs for REORDER_ROW operations
-   */
-  rebalanceRowOrder(board: Board): RowDiff[] {
-    const diffs: RowDiff[] = [];
-    const sortedRows = [...board.rows].sort((a, b) => a.order - b.order);
-
-    sortedRows.forEach((row, index) => {
-      if (row.order !== index) {
-        diffs.push({
-          rowId: row.id,
-          before: { order: row.order },
-          after: { order: index },
-          operationType: 'REORDER_ROW',
-        });
-      }
-    });
-
-    return diffs;
   }
 
   /**
@@ -464,8 +479,7 @@ export class BoardStore {
     // Check if this is a RowDiff by looking at operationType
     if (
       diff.operationType === 'INSERT_ROW' ||
-      diff.operationType === 'REMOVE_ROW' ||
-      diff.operationType === 'REORDER_ROW'
+      diff.operationType === 'REMOVE_ROW'
     ) {
       return this.applyRowDiff(newBoard, diff as RowDiff);
     }

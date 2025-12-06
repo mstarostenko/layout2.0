@@ -689,12 +689,11 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
     // Generate new row ID
     const newRowId = crypto.randomUUID();
 
-    // Determine order for new row
+    // Determine order for new row (always use integer order)
     let newOrder: number;
     if (afterRowId === null) {
-      // Insert at beginning
-      const firstRow = optimisticImprint.board.rows[0];
-      newOrder = firstRow ? firstRow.order - 1 : 0;
+      // Insert at beginning (order = 0, backend will shift other rows)
+      newOrder = 0;
     } else {
       // Find the row to insert after
       const afterRow = optimisticImprint.board.rows.find((r) => r.id === afterRowId);
@@ -703,20 +702,9 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
         return;
       }
 
-      // Find the next row
-      const sortedRows = [...optimisticImprint.board.rows].sort(
-        (a, b) => a.order - b.order,
-      );
-      const afterIndex = sortedRows.findIndex((r) => r.id === afterRowId);
-      const nextRow = sortedRows[afterIndex + 1];
-
-      // Calculate new order (fractional between afterRow and nextRow)
-      if (nextRow) {
-        newOrder = (afterRow.order + nextRow.order) / 2;
-      } else {
-        // Insert at end
-        newOrder = afterRow.order + 1;
-      }
+      // Insert after this row with order = afterRow.order + 1
+      // Backend will shift all rows with order >= newOrder by +1
+      newOrder = afterRow.order + 1;
     }
 
     // Create INSERT_ROW diff
@@ -810,6 +798,7 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
     // History (undo/redo go through queue naturally)
     undo,
     redo,
+    // Undo/redo are always enabled based on history state (per architecture requirements)
     canUndo: historyManager.canUndo,
     canRedo: historyManager.canRedo,
   };

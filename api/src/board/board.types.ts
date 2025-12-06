@@ -71,7 +71,7 @@ export interface BoardOperationResult {
   appliedVersion: number;
 }
 
-export type OperationType = 'PLACE_TILE' | 'RESIZE_TILE' | 'REMOVE_TILE' | 'SWAP_TILES' | 'INSERT_ROW' | 'REMOVE_ROW' | 'REORDER_ROW';
+export type OperationType = 'PLACE_TILE' | 'RESIZE_TILE' | 'REMOVE_TILE' | 'SWAP_TILES' | 'INSERT_ROW' | 'REMOVE_ROW';
 
 export interface TileDiff {
   tileId: string;
@@ -84,7 +84,7 @@ export interface RowDiff {
   rowId: string;
   before: { order: number } | null; // null for insert operations
   after: { order: number } | null;  // null for delete operations
-  operationType: 'INSERT_ROW' | 'REMOVE_ROW' | 'REORDER_ROW';
+  operationType: 'INSERT_ROW' | 'REMOVE_ROW';
 }
 
 export type Diff = TileDiff | RowDiff;

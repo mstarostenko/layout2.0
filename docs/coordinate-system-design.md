@@ -1224,7 +1224,268 @@ if (needsRebalance(board.rows)) {
 
 ---
 
-## 8. Будущие улучшения
+## 8. Упрощенная реализация (без REORDER_ROW)
+
+### Решение об упрощении архитектуры
+
+После анализа системы было принято решение **упростить реализацию** путем отказа от fractional ordering и автоматического rebalance. Вместо этого используется более простой подход с целочисленными `order` значениями и пересчетом внутри операций INSERT/REMOVE.
+
+### Мотивация
+
+#### Проблемы с fractional ordering + rebalance:
+
+1. **Избыточная сложность**:
+   - Отдельный тип операции `REORDER_ROW`
+   - Сложная логика rebalance на backend
+   - Множество дифов в истории (INSERT_ROW + N × REORDER_ROW)
+   - Потенциальные race conditions между INSERT и REORDER
+
+2. **Баг с дубликатами рядов**:
+   При быстром undo/redo одна и та же INSERT_ROW операция отправлялась на backend несколько раз, создавая дубликаты (12 ячеек вместо 4).
+
+   **Причина**: Backend не проверял существование ряда перед INSERT_ROW (отсутствие идемпотентности).
+
+3. **Rebalance не критичен для большинства use cases**:
+   - Проблема floating-point precision возникает только после 50-60 вставок в одну область
+   - Для типичных сценариев использования это избыточная оптимизация
+   - Можно добавить позже как background job если понадобится
+
+### Новая архитектура
+
+#### Ключевые изменения:
+
+1. **Убрана операция REORDER_ROW**:
+   ```typescript
+   // До
+   type RowDiffOperationType = "INSERT_ROW" | "REMOVE_ROW" | "REORDER_ROW"
+
+   // После
+   type RowDiffOperationType = "INSERT_ROW" | "REMOVE_ROW"
+   ```
+
+2. **Всегда целые order** (не дробные):
+   ```typescript
+   // Клиент: insertRow()
+   let newOrder: number
+   if (afterRowId === null) {
+     newOrder = 0  // Вставка в начало
+   } else {
+     const afterRow = board.rows.find(r => r.id === afterRowId)
+     newOrder = afterRow.order + 1  // ← Целое число
+   }
+   ```
+
+3. **Пересчет order внутри INSERT/REMOVE** (атомарная операция):
+   ```typescript
+   // Backend: INSERT_ROW
+   function applyRowDiff(board: Board, diff: RowDiff): Board {
+     if (diff.operationType === 'INSERT_ROW' && diff.after) {
+       // ✅ 1. Идемпотентность - проверить существование
+       const rowExists = board.rows.some(r => r.id === diff.rowId)
+       if (rowExists) {
+         console.log(`Row ${diff.rowId} already exists, skipping`)
+         return board
+       }
+
+       const newRow: Row = {
+         id: diff.rowId,
+         order: diff.after.order,
+         createdAt: new Date().toISOString()
+       }
+
+       // ✅ 2. Пересчитать order всех затронутых рядов
+       const updatedRows = board.rows.map(row => {
+         if (row.order >= newRow.order) {
+           return { ...row, order: row.order + 1 }  // Сдвинуть на +1
+         }
+         return row
+       })
+
+       // ✅ 3. Добавить новый ряд
+       updatedRows.push(newRow)
+       updatedRows.sort((a, b) => a.order - b.order)
+
+       // ✅ 4. Создать 4 пустых ячейки
+       const newCells: Cell[] = [...]
+
+       return { ...board, rows: updatedRows, cells: [...board.cells, ...newCells] }
+     }
+   }
+   ```
+
+4. **Аналогично для REMOVE_ROW**:
+   ```typescript
+   // Backend: REMOVE_ROW
+   if (diff.operationType === 'REMOVE_ROW' && diff.before) {
+     // ✅ 1. Идемпотентность
+     const rowExists = board.rows.some(r => r.id === diff.rowId)
+     if (!rowExists) return board
+
+     // ✅ 2. Получить order удаляемого ряда
+     const removedRow = board.rows.find(r => r.id === diff.rowId)!
+     const removedOrder = removedRow.order
+
+     // ✅ 3. Удалить ряд и пересчитать order
+     const updatedRows = board.rows
+       .filter(r => r.id !== diff.rowId)
+       .map(row => {
+         if (row.order > removedOrder) {
+           return { ...row, order: row.order - 1 }  // Сдвинуть на -1
+         }
+         return row
+       })
+       .sort((a, b) => a.order - b.order)
+
+     // ✅ 4. Удалить cells и переместить tiles в pool
+     // ...
+   }
+   ```
+
+### Преимущества упрощения
+
+1. ✅ **Меньше кода** - удалено ~100 строк rebalance логики
+2. ✅ **Меньше дифов** - 1 диф вместо 4+ в истории
+3. ✅ **Проще undo/redo** - не нужно обрабатывать REORDER_ROW
+4. ✅ **Нет race conditions** - атомарные операции
+5. ✅ **Легче добавить идемпотентность** - одна проверка в INSERT/REMOVE
+6. ✅ **Сохраняем Stable Row IDs** - rowId не меняется (ключевое преимущество)
+7. ✅ **Решает проблему с дубликатами** - идемпотентные операции
+
+### Сравнение: До vs После
+
+#### До (с REORDER_ROW):
+```
+Client: INSERT_ROW { order: 1.5 }  // Дробный order
+  ↓
+Backend:
+  1. Apply INSERT_ROW (создает row с order: 1.5)
+  2. Run rebalance (создает REORDER_ROW дифы)
+  3. Apply REORDER_ROW × N
+  ↓
+History: [INSERT_ROW, REORDER_ROW, REORDER_ROW, ...]
+```
+
+**Проблемы**:
+- 4+ дифа в истории
+- Сложная логика rebalance
+- Race conditions между INSERT и REORDER
+- Отсутствие идемпотентности → дубликаты рядов
+
+#### После (без REORDER_ROW):
+```
+Client: INSERT_ROW { order: 2 }  // Целый order
+  ↓
+Backend:
+  1. Check idempotency (row exists?)
+  2. Apply INSERT_ROW:
+     - Создать новый row
+     - Пересчитать order (все rows >= 2 сдвинуть на +1)
+     - Создать cells
+  ↓
+History: [INSERT_ROW]
+```
+
+**Преимущества**:
+- 1 диф в истории (вместо 4+)
+- Простая логика (нет rebalance)
+- Атомарная операция (нет race conditions)
+- Идемпотентность встроена → нет дубликатов
+
+### Влияние на Undo/Redo
+
+#### До (сложно):
+```typescript
+// Undo INSERT_ROW требует обработки всех REORDER_ROW
+history.past = [
+  INSERT_ROW { rowId: "row-new", order: 1.5 },
+  REORDER_ROW { rowId: "row-new", order: 1.5 → 2 },
+  REORDER_ROW { rowId: "row-3", order: 2 → 3 }
+]
+
+// При undo нужно обработать все 3 дифа
+```
+
+#### После (просто):
+```typescript
+// Undo INSERT_ROW = один инвертированный diff
+history.past = [
+  INSERT_ROW { rowId: "row-new", order: 2 }
+]
+
+// При undo:
+const invertedDiff = {
+  rowId: "row-new",
+  before: { order: 2 },
+  after: null,
+  operationType: "INSERT_ROW"  // operationType не меняется
+}
+
+// Backend применит REMOVE_ROW логику (пересчитает order автоматически)
+```
+
+### Потенциальные вопросы
+
+#### "А что если пользователь вставит 1000+ рядов?"
+
+**Ответ**: В нашем упрощенном подходе мы используем целые order, поэтому:
+- При INSERT_ROW order=5, все ряды с order>=5 сдвинутся на +1
+- Нет floating-point precision loss (так как используем целые числа)
+- Проблема fractional ordering не актуальна
+
+```typescript
+rows: [
+  { id: "row-1", order: 0 },
+  { id: "row-2", order: 1 },
+  // ... 1000 рядов
+  { id: "row-1002", order: 1001 }
+]
+```
+
+Никаких проблем - целые числа не теряют точность.
+
+#### "Производительность пересчета order?"
+
+**Ответ**:
+```typescript
+// O(n) операция, где n = количество рядов
+updatedRows = board.rows.map(row => {
+  if (row.order >= newRow.order) {
+    return { ...row, order: row.order + 1 }
+  }
+  return row
+})
+```
+
+Для типичного случая (10-50 рядов) это мгновенно.
+
+Если в будущем понадобится оптимизация:
+- Можно пересчитывать только затронутые ряды (order >= insertOrder)
+- Можно использовать indexed structure на backend
+
+### Откат на fractional ordering
+
+Если в будущем потребуется вернуть fractional ordering:
+
+1. Добавить REORDER_ROW обратно в типы
+2. Изменить insertRow() клиента на fractional order
+3. Добавить rebalance логику на backend
+4. Обновить документацию
+
+Но скорее всего это не понадобится.
+
+### Заключение по упрощению
+
+Упрощенная реализация:
+- ✅ Решает проблему с дубликатами (идемпотентность)
+- ✅ Упрощает код (меньше типов операций, меньше логики)
+- ✅ Сохраняет Stable Row IDs (ключевое преимущество)
+- ✅ Не теряет функциональность
+
+**Trade-off**: Потеряли оптимизацию (rebalance), но получили простоту и надежность.
+
+---
+
+## 9. Будущие улучшения
 
 ### Auto-rebase для PLACE_TILE
 

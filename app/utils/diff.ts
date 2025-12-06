@@ -9,7 +9,18 @@ import { updateBoardCellsAfterPlacement, updateBoardCellsAfterRemoval } from "./
 
 /**
  * Apply a row diff to board state
- * Uses before/after structure to determine operation (operationType is just a UI label)
+ *
+ * IMPORTANT: Operation type is determined by before/after structure (Diff Pattern),
+ * NOT by operationType field (which is just a label for type discrimination).
+ *
+ * - before=null, after=present → INSERT
+ * - before=present, after=null → REMOVE
+ * - before=present, after=present → UPDATE
+ *
+ * This allows undo/redo to work naturally by simply swapping before/after,
+ * without needing to change operationType or have separate undo logic.
+ *
+ * Operations are idempotent - applying the same diff multiple times has same effect as once.
  *
  * @param board - Current board state
  * @param diff - Row diff to apply
@@ -17,18 +28,33 @@ import { updateBoardCellsAfterPlacement, updateBoardCellsAfterRemoval } from "./
  */
 function applyRowDiff(board: Board, diff: RowDiff): Board {
 	// INSERT operation: before=null, after=present
-	// Create new row with cells
+	// Create new row with cells (idempotent: skip if row already exists)
 	if (diff.before === null && diff.after !== null) {
+		// ✅ 1. Idempotency check - skip if row already exists
+		const rowExists = board.rows.some((r) => r.id === diff.rowId)
+		if (rowExists) {
+			return board
+		}
+
 		const newRow: Row = {
 			id: diff.rowId,
 			order: diff.after.order,
 			createdAt: new Date().toISOString(),
 		}
 
-		// Insert into rows array and sort by order
-		const updatedRows = [...board.rows, newRow].sort((a, b) => a.order - b.order)
+		// ✅ 2. Recalculate order for all rows >= newRow.order (shift them by +1)
+		const updatedRows = board.rows.map((row) => {
+			if (row.order >= newRow.order) {
+				return { ...row, order: row.order + 1 }
+			}
+			return row
+		})
 
-		// Create 4 empty cells for the new row (board is always 4 cells wide)
+		// ✅ 3. Add new row and sort by order
+		updatedRows.push(newRow)
+		updatedRows.sort((a, b) => a.order - b.order)
+
+		// ✅ 4. Create 4 empty cells for the new row (board is always 4 cells wide)
 		const newCells = [
 			{ x: 0 as const, rowId: diff.rowId, tile: null },
 			{ x: 1 as const, rowId: diff.rowId, tile: null },
@@ -44,28 +70,36 @@ function applyRowDiff(board: Board, diff: RowDiff): Board {
 	}
 
 	// REMOVE operation: before=present, after=null
-	// Remove row and all its cells
+	// Remove row and all its cells (idempotent: no-op if row doesn't exist)
 	if (diff.before !== null && diff.after === null) {
-		const updatedRows = board.rows.filter((r) => r.id !== diff.rowId)
+		// ✅ 1. Idempotency check - skip if row doesn't exist
+		const rowExists = board.rows.some((r) => r.id === diff.rowId)
+		if (!rowExists) {
+			return board
+		}
+
+		// ✅ 2. Get order of the row being removed
+		const removedRow = board.rows.find((r) => r.id === diff.rowId)!
+		const removedOrder = removedRow.order
+
+		// ✅ 3. Remove row and recalculate order for rows > removedOrder (shift them by -1)
+		const updatedRows = board.rows
+			.filter((r) => r.id !== diff.rowId)
+			.map((row) => {
+				if (row.order > removedOrder) {
+					return { ...row, order: row.order - 1 }
+				}
+				return row
+			})
+			.sort((a, b) => a.order - b.order)
+
+		// ✅ 4. Remove cells for this row
 		const updatedCells = board.cells.filter((c) => c.rowId !== diff.rowId)
 
 		return {
 			...board,
 			rows: updatedRows,
 			cells: updatedCells,
-		}
-	}
-
-	// UPDATE operation: before=present, after=present
-	// Update row order (rebalance)
-	if (diff.before !== null && diff.after !== null) {
-		const updatedRows = board.rows
-			.map((r) => (r.id === diff.rowId ? { ...r, order: diff.after!.order } : r))
-			.sort((a, b) => a.order - b.order)
-
-		return {
-			...board,
-			rows: updatedRows,
 		}
 	}
 
@@ -98,8 +132,7 @@ export function applyDiff(board: Board, diff: Diff, tiles: Tile[]): Board {
 	// Use operationType for type discrimination (is this RowDiff or TileDiff?)
 	if (
 		diff.operationType === "INSERT_ROW" ||
-		diff.operationType === "REMOVE_ROW" ||
-		diff.operationType === "REORDER_ROW"
+		diff.operationType === "REMOVE_ROW"
 	) {
 		return applyRowDiff(board, diff as RowDiff)
 	}

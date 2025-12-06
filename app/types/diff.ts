@@ -10,7 +10,6 @@ export type OperationType =
 	| "SWAP_TILES"
 	| "INSERT_ROW"
 	| "REMOVE_ROW"
-	| "REORDER_ROW"
 
 /**
  * Represents a single change to a tile
@@ -30,18 +29,18 @@ export interface TileDiff {
 
 /**
  * Represents a single change to a row
- * Used for INSERT_ROW, REMOVE_ROW, and REORDER_ROW operations
+ * Used for INSERT_ROW and REMOVE_ROW operations
  *
  * @property rowId - ID of the row being modified
- * @property before - Row state before the operation (null for insert, contains order for delete/reorder)
- * @property after - Row state after the operation (null for delete, contains order for insert/reorder)
+ * @property before - Row state before the operation (null for insert, contains order for delete)
+ * @property after - Row state after the operation (null for delete, contains order for insert)
  * @property operationType - Type of row operation performed
  */
 export interface RowDiff {
 	rowId: string
 	before: { order: number } | null // null for INSERT_ROW
 	after: { order: number } | null // null for REMOVE_ROW
-	operationType: "INSERT_ROW" | "REMOVE_ROW" | "REORDER_ROW"
+	operationType: "INSERT_ROW" | "REMOVE_ROW"
 }
 
 /**
