@@ -4,15 +4,23 @@
  */
 
 import { useCallback, useState, useEffect } from "react"
-import type { Board, Tile } from "~/types/board"
-import type { TileDiff, HistoryState } from "~/types/diff"
-import { applyDiff, invertDiff } from "~/utils/diff"
+import type { Board, Tile, Imprint } from "~/types/board"
+import type { AreaDiff, RowDiffBatch } from "~/types/diff"
+import { applyAreaChangesBatch, applyRowChangesBatch, invertAreaDiff, invertRowDiffBatch } from "~/utils/diff"
 
 /**
  * Maximum number of operations to keep in history
  * Prevents memory issues during long editing sessions
  */
 const MAX_HISTORY_SIZE = 50
+
+type BatchDiff = AreaDiff | RowDiffBatch
+
+interface HistoryState {
+	past: BatchDiff[]
+	future: BatchDiff[]
+	present: Board
+}
 
 interface UseHistoryOptions {
 	initialBoard: Board
@@ -38,6 +46,33 @@ export function useHistory({ initialBoard, tiles }: UseHistoryOptions) {
 		present: initialBoard,
 	})
 
+	// Helper to apply batch diffs
+	const applyBatchDiff = useCallback(
+		(board: Board, diff: BatchDiff): Board => {
+			if (diff.meta.operationType === "PLACE_TILE" ||
+			    diff.meta.operationType === "RESIZE_TILE" ||
+			    diff.meta.operationType === "REMOVE_TILE" ||
+			    diff.meta.operationType === "SWAP_TILE") {
+				return applyAreaChangesBatch(board, diff as AreaDiff, tiles)
+			}
+			// Row operations
+			return applyRowChangesBatch(board, diff as RowDiffBatch)
+		},
+		[tiles]
+	)
+
+	// Helper to invert batch diffs
+	const invertBatchDiff = useCallback((diff: BatchDiff): BatchDiff => {
+		if (diff.meta.operationType === "PLACE_TILE" ||
+		    diff.meta.operationType === "RESIZE_TILE" ||
+		    diff.meta.operationType === "REMOVE_TILE" ||
+		    diff.meta.operationType === "SWAP_TILE") {
+			return invertAreaDiff(diff as AreaDiff)
+		}
+		// Row operations
+		return invertRowDiffBatch(diff as RowDiffBatch)
+	}, [])
+
 	// Update present state when initialBoard changes (e.g., after server sync)
 	useEffect(() => {
 		setHistory((prev) => ({
@@ -52,9 +87,9 @@ export function useHistory({ initialBoard, tiles }: UseHistoryOptions) {
 	 * Enforces MAX_HISTORY_SIZE limit by removing oldest diff
 	 */
 	const addDiff = useCallback(
-		(diff: TileDiff) => {
+		(diff: BatchDiff) => {
 			setHistory((prev) => {
-				const newBoard = applyDiff(prev.present, diff, tiles)
+				const newBoard = applyBatchDiff(prev.present, diff)
 				let newPast = [...prev.past, diff]
 
 				// Enforce history size limit
@@ -69,7 +104,7 @@ export function useHistory({ initialBoard, tiles }: UseHistoryOptions) {
 				}
 			})
 		},
-		[tiles]
+		[applyBatchDiff]
 	)
 
 	/**
@@ -84,8 +119,8 @@ export function useHistory({ initialBoard, tiles }: UseHistoryOptions) {
 			}
 
 			const lastDiff = prev.past[prev.past.length - 1]
-			const invertedDiff = invertDiff(lastDiff)
-			const newBoard = applyDiff(prev.present, invertedDiff, tiles)
+			const invertedDiff = invertBatchDiff(lastDiff)
+			const newBoard = applyBatchDiff(prev.present, invertedDiff)
 
 			return {
 				past: prev.past.slice(0, -1),
@@ -93,7 +128,7 @@ export function useHistory({ initialBoard, tiles }: UseHistoryOptions) {
 				present: newBoard,
 			}
 		})
-	}, [tiles])
+	}, [applyBatchDiff, invertBatchDiff])
 
 	/**
 	 * Redo the last undone operation
@@ -107,7 +142,7 @@ export function useHistory({ initialBoard, tiles }: UseHistoryOptions) {
 			}
 
 			const nextDiff = prev.future[0]
-			const newBoard = applyDiff(prev.present, nextDiff, tiles)
+			const newBoard = applyBatchDiff(prev.present, nextDiff)
 			let newPast = [...prev.past, nextDiff]
 
 			// Enforce history size limit
@@ -121,7 +156,7 @@ export function useHistory({ initialBoard, tiles }: UseHistoryOptions) {
 				present: newBoard,
 			}
 		})
-	}, [tiles])
+	}, [applyBatchDiff])
 
 	/**
 	 * Reset history to a new state (used on server conflict)
@@ -130,7 +165,7 @@ export function useHistory({ initialBoard, tiles }: UseHistoryOptions) {
 	 * @param newBoard - New board state from server
 	 * @param newHistory - New history stack from server
 	 */
-	const resetHistory = useCallback((newBoard: Board, newHistory: TileDiff[]) => {
+	const resetHistory = useCallback((newBoard: Board, newHistory: BatchDiff[]) => {
 		setHistory({
 			past: newHistory,
 			future: [],
@@ -157,7 +192,7 @@ export function useHistory({ initialBoard, tiles }: UseHistoryOptions) {
 	 *
 	 * @param diff - Diff to add to history
 	 */
-	const addDiffToHistory = useCallback((diff: TileDiff) => {
+	const addDiffToHistory = useCallback((diff: BatchDiff) => {
 		setHistory((prev) => {
 			let newPast = [...prev.past, diff]
 

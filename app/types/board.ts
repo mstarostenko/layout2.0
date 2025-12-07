@@ -131,3 +131,85 @@ export function formatTileSize(dimensions: Dimensions): TileSize {
 export function calculateTileArea(dimensions: Dimensions): number {
 	return dimensions.width * dimensions.height
 }
+
+// ============================================================================
+// NEW TYPES FOR BATCH DIFF ARCHITECTURE (Phase 1: Backward compatible)
+// ============================================================================
+
+import type { TileAreaSize, CellPosition } from "./diff"
+
+/**
+ * TileArea - placement entity (position + size + tile reference)
+ * Separates placement concerns from tile data
+ * This allows the same Tile to potentially exist in multiple places in the future
+ */
+export interface TileArea {
+	position: CellPosition
+	size: TileAreaSize
+	tile: Tile
+}
+
+// ============================================================================
+// BoardSection polymorphism
+// ============================================================================
+
+/**
+ * Slide - Basic section without additional fields
+ * Used for simple presentation slides
+ */
+export interface Slide {
+	__typename: "Slide"
+	id: string
+	order: number
+	rows: Row[]
+	cells: Cell[]
+}
+
+/**
+ * Page - Section with title only
+ * Used for document-style pages
+ */
+export interface Page {
+	__typename: "Page"
+	id: string
+	order: number
+	rows: Row[]
+	cells: Cell[]
+	title: string
+}
+
+/**
+ * Section - Full section with title and media
+ * Used for rich content sections
+ */
+export interface Section {
+	__typename: "Section"
+	id: string
+	order: number
+	rows: Row[]
+	cells: Cell[]
+	title: string
+	media?: string
+}
+
+/**
+ * BoardSection union - polymorphic section types
+ * Allows different levels of metadata for different use cases
+ */
+export type BoardSection = Slide | Page | Section
+
+// ============================================================================
+// Helper type guards for BoardSection
+// ============================================================================
+
+export function isSlide(section: BoardSection): section is Slide {
+	return section.__typename === "Slide"
+}
+
+export function isPage(section: BoardSection): section is Page {
+	return section.__typename === "Page"
+}
+
+export function isSection(section: BoardSection): section is Section {
+	return section.__typename === "Section"
+}

@@ -8,6 +8,24 @@
 /* tslint:disable */
 /* eslint-disable */
 
+export enum TileAreaSize {
+    w1h1 = "w1h1",
+    w1h2 = "w1h2",
+    w1h3 = "w1h3",
+    w2h1 = "w2h1",
+    w2h2 = "w2h2",
+    w2h3 = "w2h3",
+    w3h1 = "w3h1",
+    w3h2 = "w3h2",
+    w3h3 = "w3h3"
+}
+
+export enum DiffSource {
+    USER = "USER",
+    UNDO = "UNDO",
+    REDO = "REDO"
+}
+
 export class PositionInput {
     x: number;
     rowId: string;
@@ -71,6 +89,74 @@ export class ApplyDiffInput {
     rowDiff?: Nullable<RowDiffInput>;
 }
 
+export class CellPositionInput {
+    x: number;
+    rowId: string;
+}
+
+export class AreaStateInput {
+    position: CellPositionInput;
+    size: TileAreaSize;
+}
+
+export class AreaChangeInput {
+    tileId: string;
+    before?: Nullable<AreaStateInput>;
+    after?: Nullable<AreaStateInput>;
+}
+
+export class AreaMetaInput {
+    operationType: string;
+    source: DiffSource;
+}
+
+export class AreaDiffInput {
+    diff: AreaChangeInput[];
+    meta: AreaMetaInput;
+}
+
+export class RowStateInput {
+    order: number;
+}
+
+export class RowChangeInput {
+    rowId: string;
+    before?: Nullable<RowStateInput>;
+    after?: Nullable<RowStateInput>;
+}
+
+export class RowMetaInput {
+    operationType: string;
+    source: DiffSource;
+}
+
+export class RowDiffBatchInput {
+    diff: RowChangeInput[];
+    meta: RowMetaInput;
+}
+
+export class SectionStateInput {
+    order: number;
+    title?: Nullable<string>;
+    media?: Nullable<string>;
+}
+
+export class SectionChangeInput {
+    sectionId: string;
+    before?: Nullable<SectionStateInput>;
+    after?: Nullable<SectionStateInput>;
+}
+
+export class SectionMetaInput {
+    operationType: string;
+    source: DiffSource;
+}
+
+export class SectionDiffInput {
+    diff: SectionChangeInput[];
+    meta: SectionMetaInput;
+}
+
 export class TodoItemDiffDataInput {
     text?: Nullable<string>;
     completed?: Nullable<boolean>;
@@ -89,6 +175,10 @@ export class ApplyTodoDiffInput {
     listId: string;
     version: number;
     diff: TodoDiffInput;
+}
+
+export interface Problem {
+    message: string;
 }
 
 export class Row {
@@ -179,6 +269,84 @@ export class DiffMutationResponse {
     latestVersion?: Nullable<number>;
     latestImprint?: Nullable<Imprint>;
     latestHistory?: Nullable<Diff[]>;
+}
+
+export class CellPosition {
+    x: number;
+    rowId: string;
+}
+
+export class AreaState {
+    position: CellPosition;
+    size: TileAreaSize;
+}
+
+export class AreaChange {
+    tileId: string;
+    before?: Nullable<AreaState>;
+    after?: Nullable<AreaState>;
+}
+
+export class AreaMeta {
+    operationType: string;
+    source: DiffSource;
+}
+
+export class AreaDiff {
+    diff: AreaChange[];
+    meta: AreaMeta;
+}
+
+export class RowState {
+    order: number;
+}
+
+export class RowChange {
+    rowId: string;
+    before?: Nullable<RowState>;
+    after?: Nullable<RowState>;
+}
+
+export class RowMeta {
+    operationType: string;
+    source: DiffSource;
+}
+
+export class RowDiffBatch {
+    diff: RowChange[];
+    meta: RowMeta;
+}
+
+export class SectionState {
+    order: number;
+    title?: Nullable<string>;
+    media?: Nullable<string>;
+}
+
+export class SectionChange {
+    sectionId: string;
+    before?: Nullable<SectionState>;
+    after?: Nullable<SectionState>;
+}
+
+export class SectionMeta {
+    operationType: string;
+    source: DiffSource;
+}
+
+export class SectionDiff {
+    diff: SectionChange[];
+    meta: SectionMeta;
+}
+
+export class ApplyBoardChangesProblem implements Problem {
+    message: string;
+    latestImprint: Imprint;
+}
+
+export class ApplyBoardChangesResponse {
+    data: Imprint;
+    problems: ApplyBoardChangesProblem[];
 }
 
 export abstract class IQuery {

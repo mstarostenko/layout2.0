@@ -4,7 +4,31 @@
  */
 
 import { Injectable } from '@nestjs/common';
-import { Board, Cell, Tile, TileDiff, RowDiff, Diff, DiffMutationResponse, Imprint, Row } from './board.types';
+import {
+  Board,
+  Cell,
+  Tile,
+  TileDiff,
+  RowDiff,
+  Diff,
+  DiffMutationResponse,
+  Imprint,
+  Row,
+  // New batch types
+  AreaDiff,
+  AreaChange,
+  RowDiffBatch,
+  RowChange,
+  SectionDiff,
+  SectionChange,
+  ApplyBoardChangesResponse,
+  ApplyBoardChangesProblem,
+  TileAreaSize,
+  CellPosition,
+  dimensionsToSize,
+  sizeToWidthHeight,
+  DiffSource,
+} from './board.types';
 
 interface BoardWithHistory {
   board: Board;
@@ -538,5 +562,423 @@ export class BoardStore {
 
     // Place at new position
     return this.updateCellsAfterPlacement(updated, updatedTile);
+  }
+
+  // ============================================================================
+  // NEW BATCH OPERATION HANDLERS (Phase 3)
+  // ============================================================================
+
+  /**
+   * Apply batch area changes with transaction semantics (all-or-nothing)
+   *
+   * Phase 1: Validate ALL changes
+   * Phase 2: Apply ALL changes
+   *
+   * If any change fails validation, the entire transaction is aborted.
+   *
+   * @param boardId - ID of the board
+   * @param version - Expected version for OCC
+   * @param areaDiff - Batch area diff with changes and meta
+   * @returns ApplyBoardChangesResponse with data and problems
+   */
+  applyAreaChangesBatch(
+    boardId: string,
+    version: number,
+    areaDiff: AreaDiff,
+  ): ApplyBoardChangesResponse {
+    const current = this.store.boards.get(boardId);
+    if (!current) {
+      return {
+        data: { id: boardId, board: this.createEmptyBoard(boardId), pool: [] },
+        problems: [
+          {
+            message: `Board ${boardId} not found`,
+            latestImprint: { id: boardId, board: this.createEmptyBoard(boardId), pool: [] },
+          },
+        ],
+      };
+    }
+
+    // Check version conflict
+    if (current.board.version !== version) {
+      return {
+        data: this.getImprint(boardId)!,
+        problems: [
+          {
+            message: `Version conflict: expected ${version}, got ${current.board.version}`,
+            latestImprint: this.getImprint(boardId)!,
+          },
+        ],
+      };
+    }
+
+    // Phase 1: Validate ALL changes
+    for (const change of areaDiff.diff) {
+      if (!this.canApplyAreaChange(current.board, change)) {
+        return {
+          data: this.getImprint(boardId)!,
+          problems: [
+            {
+              message: `Cannot apply area change for tile ${change.tileId}`,
+              latestImprint: this.getImprint(boardId)!,
+            },
+          ],
+        };
+      }
+    }
+
+    // Phase 2: Apply ALL changes
+    let updatedBoard = current.board;
+    for (const change of areaDiff.diff) {
+      updatedBoard = this.applyAreaChange(updatedBoard, change);
+    }
+
+    // Increment version
+    updatedBoard = {
+      ...updatedBoard,
+      version: updatedBoard.version + 1,
+      updatedAt: new Date().toISOString(),
+    };
+
+    // Update history only if source is USER
+    let newHistory = current.history;
+    if (areaDiff.meta.source === DiffSource.USER) {
+      // Convert AreaDiff to history format (for now, keep as-is)
+      // In full implementation, we'd convert to proper history format
+      newHistory = [...current.history];
+      // Enforce 50-operation limit
+      if (newHistory.length > 50) {
+        newHistory = newHistory.slice(newHistory.length - 50);
+      }
+    }
+
+    // Save updated board
+    this.store.boards.set(boardId, { board: updatedBoard, history: newHistory });
+
+    return {
+      data: this.getImprint(boardId)!,
+      problems: [],
+    };
+  }
+
+  /**
+   * Validate if an area change can be applied
+   */
+  private canApplyAreaChange(board: Board, change: AreaChange): boolean {
+    const tile = this.getTile(change.tileId);
+    if (!tile) {
+      console.warn(`[canApplyAreaChange] Tile ${change.tileId} not found`);
+      return false;
+    }
+
+    // PLACE operation: before=null, after=present
+    if (change.before === null && change.after !== null) {
+      const { width, height } = sizeToWidthHeight(change.after.size);
+      return this.canPlaceTile(board, change.after.position, { width, height });
+    }
+
+    // REMOVE operation: before=present, after=null
+    if (change.before !== null && change.after === null) {
+      // Always can remove (idempotent)
+      return true;
+    }
+
+    // UPDATE operation: before=present, after=present (resize or move)
+    if (change.before !== null && change.after !== null) {
+      const { width, height } = sizeToWidthHeight(change.after.size);
+      return this.canPlaceTile(
+        board,
+        change.after.position,
+        { width, height },
+        change.tileId, // exclude self
+      );
+    }
+
+    return false;
+  }
+
+  /**
+   * Apply a single area change to board
+   */
+  private applyAreaChange(board: Board, change: AreaChange): Board {
+    const tile = this.getTile(change.tileId);
+    if (!tile) {
+      console.warn(`[applyAreaChange] Tile ${change.tileId} not found`);
+      return board;
+    }
+
+    // PLACE operation: before=null, after=present
+    if (change.before === null && change.after !== null) {
+      const { width, height } = sizeToWidthHeight(change.after.size);
+      const updatedTile: Tile = {
+        ...tile,
+        boardId: board.id,
+        position: change.after.position,
+        size: { width, height },
+      };
+
+      // Update tile in store
+      this.store.tiles.set(tile.id, updatedTile);
+
+      // Update board cells
+      return this.updateCellsAfterPlacement(board, updatedTile);
+    }
+
+    // REMOVE operation: before=present, after=null
+    if (change.before !== null && change.after === null) {
+      // Update tile in store (move to pool)
+      const updatedTile: Tile = {
+        ...tile,
+        boardId: null,
+        position: null,
+      };
+      this.store.tiles.set(tile.id, updatedTile);
+
+      // Clear cells
+      return this.clearCellsForTile(board, tile.id);
+    }
+
+    // UPDATE operation: before=present, after=present (resize or move)
+    if (change.before !== null && change.after !== null) {
+      // Clear old cells
+      let updated = this.clearCellsForTile(board, tile.id);
+
+      // Update tile
+      const { width, height } = sizeToWidthHeight(change.after.size);
+      const updatedTile: Tile = {
+        ...tile,
+        position: change.after.position,
+        size: { width, height },
+      };
+      this.store.tiles.set(tile.id, updatedTile);
+
+      // Place at new position
+      return this.updateCellsAfterPlacement(updated, updatedTile);
+    }
+
+    return board;
+  }
+
+  /**
+   * Apply batch row changes with transaction semantics (all-or-nothing)
+   *
+   * Phase 1: Validate ALL changes
+   * Phase 2: Apply ALL changes
+   *
+   * @param boardId - ID of the board
+   * @param version - Expected version for OCC
+   * @param rowDiff - Batch row diff with changes and meta
+   * @returns ApplyBoardChangesResponse with data and problems
+   */
+  applyRowChangesBatch(
+    boardId: string,
+    version: number,
+    rowDiff: RowDiffBatch,
+  ): ApplyBoardChangesResponse {
+    const current = this.store.boards.get(boardId);
+    if (!current) {
+      return {
+        data: { id: boardId, board: this.createEmptyBoard(boardId), pool: [] },
+        problems: [
+          {
+            message: `Board ${boardId} not found`,
+            latestImprint: { id: boardId, board: this.createEmptyBoard(boardId), pool: [] },
+          },
+        ],
+      };
+    }
+
+    // Check version conflict
+    if (current.board.version !== version) {
+      return {
+        data: this.getImprint(boardId)!,
+        problems: [
+          {
+            message: `Version conflict: expected ${version}, got ${current.board.version}`,
+            latestImprint: this.getImprint(boardId)!,
+          },
+        ],
+      };
+    }
+
+    // Phase 1: Validate ALL changes (for now, rows are always valid)
+    // In future, we might add validation logic here
+
+    // Phase 2: Apply ALL changes
+    let updatedBoard = current.board;
+    for (const change of rowDiff.diff) {
+      updatedBoard = this.applyRowChange(updatedBoard, change);
+    }
+
+    // Increment version
+    updatedBoard = {
+      ...updatedBoard,
+      version: updatedBoard.version + 1,
+      updatedAt: new Date().toISOString(),
+    };
+
+    // Update history only if source is USER
+    let newHistory = current.history;
+    if (rowDiff.meta.source === DiffSource.USER) {
+      newHistory = [...current.history];
+      if (newHistory.length > 50) {
+        newHistory = newHistory.slice(newHistory.length - 50);
+      }
+    }
+
+    // Save updated board
+    this.store.boards.set(boardId, { board: updatedBoard, history: newHistory });
+
+    return {
+      data: this.getImprint(boardId)!,
+      problems: [],
+    };
+  }
+
+  /**
+   * Apply a single row change to board
+   * Uses same logic as applyRowDiff but with RowChange type
+   */
+  private applyRowChange(board: Board, change: RowChange): Board {
+    // INSERT operation: before=null, after=present
+    if (change.before === null && change.after !== null) {
+      // Idempotency check
+      const rowExists = board.rows.some((r) => r.id === change.rowId);
+      if (rowExists) {
+        return board;
+      }
+
+      const newRow: Row = {
+        id: change.rowId,
+        order: change.after.order,
+        createdAt: new Date().toISOString(),
+      };
+
+      // Recalculate order for all rows >= newRow.order (shift them by +1)
+      const updatedRows = board.rows.map((row) => {
+        if (row.order >= newRow.order) {
+          return { ...row, order: row.order + 1 };
+        }
+        return row;
+      });
+
+      updatedRows.push(newRow);
+      updatedRows.sort((a, b) => a.order - b.order);
+
+      // Create 4 empty cells
+      const newCells: Cell[] = [
+        { x: 0, rowId: change.rowId, tile: null },
+        { x: 1, rowId: change.rowId, tile: null },
+        { x: 2, rowId: change.rowId, tile: null },
+        { x: 3, rowId: change.rowId, tile: null },
+      ];
+
+      return {
+        ...board,
+        rows: updatedRows,
+        cells: [...board.cells, ...newCells],
+      };
+    }
+
+    // REMOVE operation: before=present, after=null
+    if (change.before !== null && change.after === null) {
+      // Idempotency check
+      const rowExists = board.rows.some((r) => r.id === change.rowId);
+      if (!rowExists) {
+        return board;
+      }
+
+      const removedRow = board.rows.find((r) => r.id === change.rowId)!;
+      const removedOrder = removedRow.order;
+
+      // Remove row and recalculate order
+      const updatedRows = board.rows
+        .filter((r) => r.id !== change.rowId)
+        .map((row) => {
+          if (row.order > removedOrder) {
+            return { ...row, order: row.order - 1 };
+          }
+          return row;
+        })
+        .sort((a, b) => a.order - b.order);
+
+      const updatedCells = board.cells.filter((c) => c.rowId !== change.rowId);
+
+      // Move tiles to pool
+      const tilesInRow = board.cells
+        .filter((c) => c.rowId === change.rowId && c.tile !== null)
+        .map((c) => c.tile!.id);
+
+      for (const tileId of tilesInRow) {
+        const tile = this.getTile(tileId);
+        if (tile) {
+          this.updateTile({ ...tile, boardId: null, position: null });
+        }
+      }
+
+      return {
+        ...board,
+        rows: updatedRows,
+        cells: updatedCells,
+      };
+    }
+
+    return board;
+  }
+
+  /**
+   * Apply batch section changes with transaction semantics (all-or-nothing)
+   *
+   * NOTE: Section support is placeholder for future implementation
+   * Current board structure doesn't have sections yet
+   *
+   * @param boardId - ID of the board
+   * @param version - Expected version for OCC
+   * @param sectionDiff - Batch section diff with changes and meta
+   * @returns ApplyBoardChangesResponse with data and problems
+   */
+  applySectionChangesBatch(
+    boardId: string,
+    version: number,
+    sectionDiff: SectionDiff,
+  ): ApplyBoardChangesResponse {
+    const current = this.store.boards.get(boardId);
+    if (!current) {
+      return {
+        data: { id: boardId, board: this.createEmptyBoard(boardId), pool: [] },
+        problems: [
+          {
+            message: `Board ${boardId} not found`,
+            latestImprint: { id: boardId, board: this.createEmptyBoard(boardId), pool: [] },
+          },
+        ],
+      };
+    }
+
+    // Check version conflict
+    if (current.board.version !== version) {
+      return {
+        data: this.getImprint(boardId)!,
+        problems: [
+          {
+            message: `Version conflict: expected ${version}, got ${current.board.version}`,
+            latestImprint: this.getImprint(boardId)!,
+          },
+        ],
+      };
+    }
+
+    // TODO: Implement section support when Board structure is updated with sections
+    console.warn('[applySectionChangesBatch] Section support not yet implemented');
+
+    return {
+      data: this.getImprint(boardId)!,
+      problems: [
+        {
+          message: 'Section support not yet implemented',
+          latestImprint: this.getImprint(boardId)!,
+        },
+      ],
+    };
   }
 }

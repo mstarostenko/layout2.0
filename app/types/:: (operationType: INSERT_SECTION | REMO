@@ -1,0 +1,165 @@
+Давай теперь сделаем небольшой рефакторинг структуры данных
+Мы имеем сейчас
+
+mutation ApplyDiff($input: ApplyDiffInput!) {
+  applyDiff(input: $input) {
+    ok
+    latestVersion
+    latestImprint {
+      board { ... }
+      pool { ... }
+    }
+    latestHistory {
+      tileId
+      before { ... }
+      after { ... }
+      operationType
+    }
+  }
+}
+
+Что хотим:
+1. Разделить ApplyDiff мутации на три разные по семантике:
+
+===== Section changes ====
+
+// (operationType: INSERT_SECTION | REMOVE_SECTION)
+applySectionChanges(input: ApplySectionChangesInput): ApplyBoardChangesResponse!
+
+type ApplySectionChangesInput {
+    diff: [SectionDiffInput]!
+    meta: {
+        operationType: 'INSERT_SECTION' | 'REMOVE_SECTION'
+        source: 'USER' | 'UNDO' | 'REDO'
+    }
+}
+
+type SectionDiffInput {
+    sectionId: String!,
+    before: SectionStateInput,
+    after: SectionStateInput
+}
+
+type SectionStateInput {
+    position: PositionY,
+    title: String
+}
+
+
+
+===== Row changes ====
+
+// (operationType: INSERT_ROW | REMOVE_ROW)
+applyRowChanges(input: ApplyRowChangesInput): ApplyBoardChangesResponse!
+
+type ApplyRowChangesInput {
+    diff: [RowDiffInput]!
+	meta: {
+        operationType: 'PLACE_TILE' | 'RESIZE_TILE' | 'REMOVE_TILE' | 'SWAP_TILE'
+        source: 'USER' | 'UNDO' | 'REDO'
+    }
+}
+
+type RowDiffInput {
+	rowId: String!
+	before: RowStateInput # null for insert operations
+	after: RowStateInput # null for delete operations
+}
+
+
+===== Area changes ====
+
+// (operationType: PLACE_TILE | REMOVE_TILE | RESIZE_TILE | SWAP_TILE)
+applyAreaChanges(input: ApplyAreaChangesInput): ApplyBoardChangesResponse!
+
+type ApplyAreaChangesInput {
+    diff: [AreaDiffInput]!
+	meta: {
+        operationType: 'PLACE_TILE' | 'RESIZE_TILE' | 'REMOVE_TILE' | 'SWAP_TILE'
+        source: 'USER' | 'UNDO' | 'REDO'
+    }
+}
+
+input AreaDiffInput {
+	tileId: ID
+	before: AreaStateInput # null for insert operations
+	after: AreaStateInput # null for delete operations
+}
+
+input AreaStateInput {
+	position: CellPosition!
+	size: TileAreaSize!
+}
+
+
+```
+
+2. Ответный тип ApplyBoardChangesResponse!
+
+type ApplyBoardChangesResponse {
+   # Always return last state of entity if it's possible (even if mutation fails with problems )
+   data: Imprint
+   # We intentionally use `problems` because it:
+   # - feels less severe,
+   # - aligns more with business context as part of the data,
+   # - and helps differentiate from technical errors like authentication or internal server issues.
+   problems: [ApplyBoardChangesProblem!]
+}
+
+interface Problem {
+   message: String! # Client will use it in manner, to show the message in toast for example
+}
+
+interface ApplyBoardChangesProblem implement Problem {
+   message: String!
+   latestImprint: Imprint!
+}
+
+
+type Imprint {
+   id: // imprintId!
+   board: Board!
+   pool {...}
+}
+
+type Board {
+	id: ID!
+	version: Int!
+	history: [BoardChange!]!
+	width: Int! # Always 4
+	rows: [Row!]! # Array of rows with stable IDs
+	cells: [Cell!]!
+	updatedAt: String! # ISO timestamp
+	updatedBy: String! # User ID
+}
+
+union BoardChange = TileAreaChange | RowChange | SectionChange
+
+
+type Cell {
+	position: CellPosition!
+    tileArea: TileArea # null means empty cell
+}
+
+type TileArea {
+    position: CellPosition!
+    size: TileAreaSize!
+    tile: Tile!
+}
+
+type Tile {
+   id:
+   title: String!
+}
+
+Enum TileAreaSize = “w1:h1” | “w1:h2” | “w1:h3” | “w2:h1” | “w2:h2” | “w2:h3” | “w3:h1” | “w3:h2” | “w3:h3”
+
+
+
+==== Common: ======
+input CellPosition {
+	x: Int!
+	rowId: ID! # ID of the row (stable reference)
+}
+
+enum TileAreaSize = “w1:h1” | “w1:h2” | “w1:h3” | “w2:h1” | “w2:h2” | “w2:h3” | “w3:h1” | “w3:h2” | “w3:h3”

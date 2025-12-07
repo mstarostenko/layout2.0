@@ -89,16 +89,28 @@
 import React, { useEffect, useState } from "react";
 import { useFetcher, useLoaderData } from "react-router";
 import type { Board, Dimensions, Imprint, Position, Row, Tile } from "~/types/board";
-import type { ApplyDiffInput, Diff, RowDiff, TileDiff } from "~/types/diff";
+import type {
+  AreaDiff,
+  RowDiffBatch,
+  TileAreaSize,
+  CellPosition,
+} from "~/types/diff";
+import { DiffSource, dimensionsToSize } from "~/types/diff";
 import type { loader } from "~/routes/board.$boardId";
 import type { action } from "~/routes/demo/queue/board.$boardId";
 import { useHistory } from "./useHistory";
 import {
-  applyDiff,
-  createPlaceTileDiff,
-  createResizeTileDiff,
-  invertDiff,
   stripTypename,
+  applyAreaChangesBatch,
+  applyRowChangesBatch,
+  invertAreaDiff,
+  invertRowDiffBatch,
+  createPlaceAreaDiff,
+  createRemoveAreaDiff,
+  createResizeAreaDiff,
+  createSwapAreasDiff,
+  createInsertRowDiff,
+  createRemoveRowDiff,
 } from "~/utils/diff";
 
 /* ============================================================================
@@ -154,12 +166,13 @@ interface QueueContext {
 
 /**
  * Queued operation awaiting execution
+ * Uses batch operations only
  */
 interface QueuedOperation {
   id: string; // Unique identifier for tracking and removal
-  diff: Diff; // The operation to execute (TileDiff or RowDiff)
+  diff: AreaDiff | RowDiffBatch; // The operation to execute
   status: OperationStatus;
-  source: "USER" | "UNDO" | "REDO"; // Determines history behavior
+  source: DiffSource; // Determines history behavior (USER, UNDO, REDO)
 }
 
 /**
@@ -167,7 +180,7 @@ interface QueuedOperation {
  */
 interface UseBoardQueueOptions {
   boardId: string;
-  onConflict?: (serverBoard: Board, serverHistory: Diff[]) => void;
+  onConflict?: (serverBoard: Board, serverHistory: (AreaDiff | RowDiffBatch)[]) => void;
 }
 
 /* ============================================================================
@@ -175,80 +188,112 @@ interface UseBoardQueueOptions {
 ============================================================================ */
 
 /**
- * Apply a diff to an imprint (board + pool)
+ * Apply batch diff to an imprint (board + pool)
  * Updates both board state and pool based on diff type
  *
- * For TileDiff:
+ * For AreaDiff:
  * - before=null: tile added to board, remove from pool
  * - after=null: tile removed from board, add back to pool
  * - both present: tile moved/resized, pool unchanged
  *
- * For RowDiff:
- * - Pool unchanged (rows don't affect tile availability)
- * - Only board structure changes
+ * For RowDiffBatch:
+ * - Pool updated when removing rows (tiles moved back to pool)
+ * - Board structure changes
  *
  * @param imprint - Current imprint state
- * @param diff - Diff to apply (TileDiff or RowDiff)
+ * @param diff - Batch diff to apply (AreaDiff or RowDiffBatch)
  * @returns New imprint with diff applied
  */
-function applyDiffToImprint(imprint: Imprint, diff: Diff): Imprint {
+function applyBatchDiffToImprint(imprint: Imprint, diff: AreaDiff | RowDiffBatch): Imprint {
+  // Compute all tiles BEFORE modifying pool (needed for validation)
+  const allTiles = [
+    ...imprint.pool,
+    ...imprint.board.cells
+      .filter((c) => c.tile)
+      .map((c) => c.tile as Tile),
+  ];
+
   let newPool = imprint.pool;
+  let newBoard = imprint.board;
 
-  // Only TileDiff operations affect the pool
+  // Handle AreaDiff (batch area operations)
   if (
-    diff.operationType === "PLACE_TILE" ||
-    diff.operationType === "RESIZE_TILE" ||
-    diff.operationType === "REMOVE_TILE" ||
-    diff.operationType === "SWAP_TILES"
+    diff.meta.operationType === "PLACE_TILE" ||
+    diff.meta.operationType === "RESIZE_TILE" ||
+    diff.meta.operationType === "REMOVE_TILE" ||
+    diff.meta.operationType === "SWAP_TILE"
   ) {
-    const tileDiff = diff as TileDiff;
+    const areaDiff = diff as AreaDiff;
 
-    if (tileDiff.after === null) {
-      // Delete operation: tile removed from board, add back to pool
-      const tile: Tile = {
-        id: tileDiff.tileId,
-        boardId: null,
-        position: null,
-        size: tileDiff.before?.size as any,
-      };
-      newPool = [...imprint.pool, tile];
-    } else if (tileDiff.before === null) {
-      // Insert operation: tile added to board, remove from pool
-      newPool = imprint.pool.filter((t) => t.id !== tileDiff.tileId);
+    // Update pool for each change
+    for (const change of areaDiff.diff) {
+      if (change.after === null) {
+        // REMOVE operation: tile removed from board, add back to pool
+        const tileInBoard = imprint.board.cells.find(
+          (c) => c.tile?.id === change.tileId,
+        )?.tile;
+        if (tileInBoard) {
+          const tile: Tile = {
+            ...tileInBoard,
+            boardId: null,
+            position: null,
+          };
+          newPool = [...newPool, tile];
+        }
+      } else if (change.before === null) {
+        // PLACE operation: tile added to board, remove from pool
+        newPool = newPool.filter((t) => t.id !== change.tileId);
+      }
+      // UPDATE operations (resize/move) don't affect pool
     }
-    // Update operations (resize/move) don't affect pool
+
+    // Apply batch to board (use allTiles from BEFORE pool modification)
+    newBoard = applyAreaChangesBatch(imprint.board, areaDiff, allTiles);
+
+    return {
+      ...imprint,
+      board: newBoard,
+      pool: newPool,
+    };
   }
 
-  // Handle RowDiff operations that affect pool
-  if (diff.operationType === "REMOVE_ROW") {
-    const rowDiff = diff as RowDiff;
+  // Handle RowDiffBatch (batch row operations)
+  if (diff.meta.operationType === "INSERT_ROW" || diff.meta.operationType === "REMOVE_ROW") {
+    const rowDiff = diff as RowDiffBatch;
 
-    // Find all tiles in the row being removed
-    const tilesInRow = imprint.board.cells
-      .filter((c) => c.rowId === rowDiff.rowId && c.tile !== null)
-      .map((c) => c.tile!);
+    // Update pool for REMOVE_ROW operations
+    if (diff.meta.operationType === "REMOVE_ROW") {
+      for (const change of rowDiff.diff) {
+        // Find all tiles in the row being removed
+        const tilesInRow = imprint.board.cells
+          .filter((c) => c.rowId === change.rowId && c.tile !== null)
+          .map((c) => c.tile!);
 
-    // Move tiles from removed row back to pool
-    if (tilesInRow.length > 0) {
-      const tilesForPool = tilesInRow.map((tile) => ({
-        ...tile,
-        boardId: null,
-        position: null,
-      }));
-      newPool = [...imprint.pool, ...tilesForPool];
+        // Move tiles from removed row back to pool
+        if (tilesInRow.length > 0) {
+          const tilesForPool = tilesInRow.map((tile) => ({
+            ...tile,
+            boardId: null,
+            position: null,
+          }));
+          newPool = [...newPool, ...tilesForPool];
+        }
+      }
     }
+
+    // Apply batch to board
+    newBoard = applyRowChangesBatch(imprint.board, rowDiff);
+
+    return {
+      ...imprint,
+      board: newBoard,
+      pool: newPool,
+    };
   }
 
-  // INSERT_ROW and REORDER_ROW don't affect pool
-
-  // Apply diff to board
-  const newBoard = applyDiff(imprint.board, diff, newPool);
-
-  return {
-    ...imprint,
-    board: newBoard,
-    pool: newPool,
-  };
+  // Should never reach here
+  console.error("[applyBatchDiffToImprint] Unknown operation type:", diff.meta.operationType);
+  return imprint;
 }
 
 /* ============================================================================
@@ -299,7 +344,7 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
     setImprint(loaderData.imprint);
   }, [loaderData.imprint]);
 
-  // Compute optimistic state by applying all pending queue diffs
+  // Compute optimistic state by applying all pending queue batch diffs
   // This runs on every render when queue changes
   const optimisticImprint = React.useMemo(() => {
     const pendingDiffs = queue
@@ -312,7 +357,7 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 
     let result = imprint;
     for (const diff of pendingDiffs) {
-      result = applyDiffToImprint(result, diff);
+      result = applyBatchDiffToImprint(result, diff);
     }
 
     return result;
@@ -388,15 +433,15 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
     );
 
     // Build input for BFF action
-    const input: ApplyDiffInput = {
+    const input = {
       imprintId: boardId,
       version: queueContextRef.current.latestVersion, // ⚠️ CRITICAL: Use ref to avoid stale closure!
-      diff: stripTypename(operation.diff) as Diff, // Strip __typename from entire diff
+      diff: stripTypename(operation.diff) as AreaDiff | RowDiffBatch, // Strip __typename from entire diff
     };
 
     devLog("[useBoardQueue] processOperation:", {
       operationId: operation.id,
-      diffType: operation.diff.operationType,
+      diffType: operation.diff.meta.operationType,
       versionUsed: queueContextRef.current.latestVersion,
       queueLength: queue.length,
     });
@@ -589,20 +634,20 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 	======================================================================== */
 
   /**
-   * Enqueue an operation and apply it optimistically
+   * Enqueue a batch operation and apply it optimistically
    * This is synchronous - user sees instant feedback
    * Optimistic state is computed automatically from queue in useMemo
    *
-   * @param diff - Diff to enqueue (TileDiff or RowDiff)
+   * @param diff - Batch diff to enqueue (AreaDiff or RowDiffBatch)
    * @param source - Source of operation (USER, UNDO, or REDO)
    */
   const enqueueOperation = (
-    diff: Diff,
-    source: "USER" | "UNDO" | "REDO" = "USER",
+    diff: AreaDiff | RowDiffBatch,
+    source: DiffSource = DiffSource.USER,
   ) => {
     // Add USER operations to history immediately (optimistic history)
     // This allows undo/redo to work even while operation is still processing
-    if (source === "USER") {
+    if (source === DiffSource.USER) {
       historyManager.addDiffToHistory(diff);
     }
 
@@ -632,7 +677,12 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
       return;
     }
 
-    const diff = createPlaceTileDiff(tile, position, boardId);
+    const cellPosition: CellPosition = {
+      x: position.x,
+      rowId: position.rowId,
+    };
+
+    const diff = createPlaceAreaDiff(tile, cellPosition, boardId, DiffSource.USER);
     enqueueOperation(diff);
   };
 
@@ -649,7 +699,8 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
       return;
     }
 
-    const diff = createResizeTileDiff(placedTile, newSize);
+    const newAreaSize = dimensionsToSize(newSize.width, newSize.height);
+    const diff = createResizeAreaDiff(placedTile, newAreaSize, DiffSource.USER);
     enqueueOperation(diff);
   };
 
@@ -668,8 +719,20 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
     const diffToUndo =
       historyManager.history.past[historyManager.history.past.length - 1];
 
-    // Invert the diff (swap before and after)
-    const invertedDiff = invertDiff(diffToUndo);
+    // Invert the diff based on its type
+    let invertedDiff: AreaDiff | RowDiffBatch;
+    if (diffToUndo.meta.operationType === "PLACE_TILE" ||
+        diffToUndo.meta.operationType === "RESIZE_TILE" ||
+        diffToUndo.meta.operationType === "REMOVE_TILE" ||
+        diffToUndo.meta.operationType === "SWAP_TILE") {
+      invertedDiff = invertAreaDiff(diffToUndo as AreaDiff);
+    } else if (diffToUndo.meta.operationType === "INSERT_ROW" ||
+               diffToUndo.meta.operationType === "REMOVE_ROW") {
+      invertedDiff = invertRowDiffBatch(diffToUndo as RowDiffBatch);
+    } else {
+      console.error("Unknown diff type in undo");
+      return;
+    }
 
     // Update history immediately (shift past -> future)
     // This is reflected in UI immediately
@@ -677,7 +740,7 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 
     // Enqueue the inverted operation as UNDO to send to server
     // (won't be added to history again because source !== "USER")
-    enqueueOperation(invertedDiff, "UNDO");
+    enqueueOperation(invertedDiff, DiffSource.UNDO);
   };
 
   /**
@@ -707,14 +770,8 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
       newOrder = afterRow.order + 1;
     }
 
-    // Create INSERT_ROW diff
-    const diff: RowDiff = {
-      rowId: newRowId,
-      before: null,
-      after: { order: newOrder },
-      operationType: "INSERT_ROW",
-    };
-
+    // Create INSERT_ROW batch diff
+    const diff = createInsertRowDiff(newRowId, newOrder, DiffSource.USER);
     enqueueOperation(diff);
   };
 
@@ -732,14 +789,8 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
       return;
     }
 
-    // Create REMOVE_ROW diff
-    const diff: RowDiff = {
-      rowId,
-      before: { order: row.order },
-      after: null,
-      operationType: "REMOVE_ROW",
-    };
-
+    // Create REMOVE_ROW batch diff
+    const diff = createRemoveRowDiff(rowId, row.order, DiffSource.USER);
     enqueueOperation(diff);
   };
 
@@ -759,7 +810,7 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
     historyManager.redo();
 
     // Enqueue the operation as REDO (won't be added to history again)
-    enqueueOperation(nextDiff, "REDO");
+    enqueueOperation(nextDiff, DiffSource.REDO);
   };
 
   /* ========================================================================

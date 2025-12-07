@@ -242,6 +242,235 @@ input ApplyDiffInput {
 }
 
 # ====================
+# NEW TYPES FOR BATCH DIFF ARCHITECTURE (Phase 1: Backward compatible)
+# ====================
+
+"""
+TileAreaSize enum - compact representation of tile dimensions
+Replaces separate width/height with single enum value
+"""
+enum TileAreaSize {
+	w1h1 # 1x1
+	w1h2 # 1x2
+	w1h3 # 1x3
+	w2h1 # 2x1
+	w2h2 # 2x2
+	w2h3 # 2x3
+	w3h1 # 3x1
+	w3h2 # 3x2
+	w3h3 # 3x3
+}
+
+"""
+DiffSource - indicates the source of a diff operation
+USER operations go to history, UNDO/REDO do not
+"""
+enum DiffSource {
+	USER # User-initiated action (goes to history)
+	UNDO # Undo operation (does NOT go to history)
+	REDO # Redo operation (does NOT go to history)
+}
+
+"""
+CellPosition - explicit position type
+"""
+type CellPosition {
+	x: Int!
+	rowId: ID!
+}
+
+input CellPositionInput {
+	x: Int!
+	rowId: ID!
+}
+
+"""
+AreaState - state for area (tile placement) operations
+"""
+type AreaState {
+	position: CellPosition!
+	size: TileAreaSize!
+}
+
+input AreaStateInput {
+	position: CellPositionInput!
+	size: TileAreaSize!
+}
+
+"""
+AreaChange - single area change in a batch operation
+"""
+type AreaChange {
+	tileId: String!
+	before: AreaState # null for PLACE operation
+	after: AreaState # null for REMOVE operation
+}
+
+input AreaChangeInput {
+	tileId: String!
+	before: AreaStateInput
+	after: AreaStateInput
+}
+
+"""
+AreaMeta - metadata for area operations
+"""
+type AreaMeta {
+	operationType: String!
+	source: DiffSource!
+}
+
+input AreaMetaInput {
+	operationType: String!
+	source: DiffSource!
+}
+
+"""
+AreaDiff - batch area (tile placement) operations
+"""
+type AreaDiff {
+	diff: [AreaChange!]!
+	meta: AreaMeta!
+}
+
+input AreaDiffInput {
+	diff: [AreaChangeInput!]!
+	meta: AreaMetaInput!
+}
+
+"""
+RowState - state for row operations
+"""
+type RowState {
+	order: Float!
+}
+
+input RowStateInput {
+	order: Float!
+}
+
+"""
+RowChange - single row change in a batch operation
+"""
+type RowChange {
+	rowId: String!
+	before: RowState # null for INSERT operation
+	after: RowState # null for REMOVE operation
+}
+
+input RowChangeInput {
+	rowId: String!
+	before: RowStateInput
+	after: RowStateInput
+}
+
+"""
+RowMeta - metadata for row operations
+"""
+type RowMeta {
+	operationType: String!
+	source: DiffSource!
+}
+
+input RowMetaInput {
+	operationType: String!
+	source: DiffSource!
+}
+
+"""
+RowDiffBatch - batch row operations
+"""
+type RowDiffBatch {
+	diff: [RowChange!]!
+	meta: RowMeta!
+}
+
+input RowDiffBatchInput {
+	diff: [RowChangeInput!]!
+	meta: RowMetaInput!
+}
+
+"""
+SectionState - state for section operations
+"""
+type SectionState {
+	order: Int!
+	title: String
+	media: String
+}
+
+input SectionStateInput {
+	order: Int!
+	title: String
+	media: String
+}
+
+"""
+SectionChange - single section change in a batch operation
+"""
+type SectionChange {
+	sectionId: String!
+	before: SectionState # null for INSERT operation
+	after: SectionState # null for REMOVE operation
+}
+
+input SectionChangeInput {
+	sectionId: String!
+	before: SectionStateInput
+	after: SectionStateInput
+}
+
+"""
+SectionMeta - metadata for section operations
+"""
+type SectionMeta {
+	operationType: String!
+	source: DiffSource!
+}
+
+input SectionMetaInput {
+	operationType: String!
+	source: DiffSource!
+}
+
+"""
+SectionDiff - batch section operations
+"""
+type SectionDiff {
+	diff: [SectionChange!]!
+	meta: SectionMeta!
+}
+
+input SectionDiffInput {
+	diff: [SectionChangeInput!]!
+	meta: SectionMetaInput!
+}
+
+"""
+Problem interface - base for all problem types
+"""
+interface Problem {
+	message: String!
+}
+
+"""
+ApplyBoardChangesProblem - business-context problem with imprint
+"""
+type ApplyBoardChangesProblem implements Problem {
+	message: String!
+	latestImprint: Imprint!
+}
+
+"""
+ApplyBoardChangesResponse - problems-based response
+Always returns data, even if problems occurred
+"""
+type ApplyBoardChangesResponse {
+	data: Imprint!
+	problems: [ApplyBoardChangesProblem!]!
+}
+
+# ====================
 # Queries
 # ====================
 

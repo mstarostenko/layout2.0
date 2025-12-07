@@ -7,6 +7,17 @@ import type { Board, Tile, Position, Dimensions, Row } from "~/types/board"
 import type { TileDiff, RowDiff, Diff } from "~/types/diff"
 import { updateBoardCellsAfterPlacement, updateBoardCellsAfterRemoval } from "./board"
 
+// New batch types
+import type {
+	AreaDiff,
+	AreaChange,
+	RowDiffBatch,
+	RowChange,
+	TileAreaSize,
+	CellPosition,
+} from "~/types/diff"
+import { DiffSource, dimensionsToSize, sizeToWidthHeight } from "~/types/diff"
+
 /**
  * Apply a row diff to board state
  *
@@ -340,7 +351,7 @@ export function createSwapTilesDiff(tile1: Tile, tile2: Tile): TileDiff[] {
 					height: tile1.size.height,
 				},
 			},
-			operationType: "SWAP_TILES",
+			operationType: "SWAP_TILE",
 		},
 		{
 			tileId: tile2.id,
@@ -364,7 +375,7 @@ export function createSwapTilesDiff(tile1: Tile, tile2: Tile): TileDiff[] {
 					height: tile2.size.height,
 				},
 			},
-			operationType: "SWAP_TILES",
+			operationType: "SWAP_TILE",
 		},
 	]
 }
@@ -396,4 +407,405 @@ export function stripTypename<T>(obj: T): T {
 	}
 
 	return obj
+}
+
+// ============================================================================
+// NEW BATCH OPERATION HELPERS (Phase 4: Frontend Integration)
+// ============================================================================
+
+/**
+ * Apply batch area changes to board state with transaction semantics
+ *
+ * Phase 1: Validate ALL changes
+ * Phase 2: Apply ALL changes
+ *
+ * If any change fails validation, the entire transaction is aborted.
+ *
+ * @param board - Current board state
+ * @param areaDiff - Batch area diff with changes and meta
+ * @param tiles - All available tiles (needed for operations)
+ * @returns New board state with all changes applied
+ */
+export function applyAreaChangesBatch(board: Board, areaDiff: AreaDiff, tiles: Tile[]): Board {
+	// Phase 1: Validate ALL changes
+	for (const change of areaDiff.diff) {
+		if (!canApplyAreaChange(board, change, tiles)) {
+			console.warn(`[applyAreaChangesBatch] Cannot apply change for tile ${change.tileId}, aborting transaction`)
+			return board // Abort entire transaction
+		}
+	}
+
+	// Phase 2: Apply ALL changes
+	let updatedBoard = board
+	for (const change of areaDiff.diff) {
+		updatedBoard = applyAreaChange(updatedBoard, change, tiles)
+	}
+
+	return updatedBoard
+}
+
+/**
+ * Validate if an area change can be applied
+ */
+function canApplyAreaChange(board: Board, change: AreaChange, tiles: Tile[]): boolean {
+	const tile = tiles.find((t) => t.id === change.tileId)
+	if (!tile) {
+		return false
+	}
+
+	// PLACE operation: before=null, after=present
+	if (change.before === null && change.after !== null) {
+		// Check if position is valid
+		const { width, height } = sizeToWidthHeight(change.after.size)
+		// TODO: Add collision detection logic
+		return true
+	}
+
+	// REMOVE operation: before=present, after=null (always valid)
+	if (change.before !== null && change.after === null) {
+		return true
+	}
+
+	// UPDATE operation: before=present, after=present (resize or move)
+	if (change.before !== null && change.after !== null) {
+		// Check if new position is valid
+		const { width, height } = sizeToWidthHeight(change.after.size)
+		// TODO: Add collision detection logic
+		return true
+	}
+
+	return false
+}
+
+/**
+ * Apply a single area change to board
+ */
+function applyAreaChange(board: Board, change: AreaChange, tiles: Tile[]): Board {
+	const tile = tiles.find((t) => t.id === change.tileId)
+	if (!tile) {
+		console.warn(`[applyAreaChange] Tile ${change.tileId} not found`)
+		return board
+	}
+
+	// PLACE operation: before=null, after=present
+	if (change.before === null && change.after !== null) {
+		const { width, height } = sizeToWidthHeight(change.after.size)
+		const updatedTile: Tile = {
+			...tile,
+			boardId: board.id,
+			position: change.after.position,
+			size: { width, height },
+		}
+		return updateBoardCellsAfterPlacement(board, updatedTile)
+	}
+
+	// REMOVE operation: before=present, after=null
+	if (change.before !== null && change.after === null) {
+		return updateBoardCellsAfterRemoval(board, tile.id)
+	}
+
+	// UPDATE operation: before=present, after=present (resize or move)
+	if (change.before !== null && change.after !== null) {
+		// Remove from old position
+		let updated = updateBoardCellsAfterRemoval(board, tile.id)
+
+		// Place at new position
+		const { width, height } = sizeToWidthHeight(change.after.size)
+		const updatedTile: Tile = {
+			...tile,
+			position: change.after.position,
+			size: { width, height },
+		}
+		return updateBoardCellsAfterPlacement(updated, updatedTile)
+	}
+
+	return board
+}
+
+/**
+ * Apply batch row changes to board state with transaction semantics
+ *
+ * Phase 1: Validate ALL changes (for now, rows are always valid)
+ * Phase 2: Apply ALL changes
+ *
+ * @param board - Current board state
+ * @param rowDiff - Batch row diff with changes and meta
+ * @returns New board state with all changes applied
+ */
+export function applyRowChangesBatch(board: Board, rowDiff: RowDiffBatch): Board {
+	// Phase 1: Validate ALL changes (currently no validation needed)
+
+	// Phase 2: Apply ALL changes
+	let updatedBoard = board
+	for (const change of rowDiff.diff) {
+		updatedBoard = applyRowChange(updatedBoard, change)
+	}
+
+	return updatedBoard
+}
+
+/**
+ * Apply a single row change to board
+ */
+function applyRowChange(board: Board, change: RowChange): Board {
+	// Convert RowChange to RowDiff and use existing logic
+	const rowDiff: RowDiff = {
+		rowId: change.rowId,
+		before: change.before,
+		after: change.after,
+		operationType: change.before === null ? "INSERT_ROW" : "REMOVE_ROW",
+	}
+	return applyRowDiff(board, rowDiff)
+}
+
+/**
+ * Invert a batch area diff for undo operation
+ * Swaps before and after for all changes
+ * operationType is preserved as it's just a UI label
+ */
+export function invertAreaDiff(diff: AreaDiff): AreaDiff {
+	return {
+		diff: diff.diff.map((change) => ({
+			tileId: change.tileId,
+			before: change.after,
+			after: change.before,
+		})),
+		meta: diff.meta,
+	}
+}
+
+/**
+ * Invert a batch row diff for undo operation
+ */
+export function invertRowDiffBatch(diff: RowDiffBatch): RowDiffBatch {
+	return {
+		diff: diff.diff.map((change) => ({
+			rowId: change.rowId,
+			before: change.after,
+			after: change.before,
+		})),
+		meta: diff.meta,
+	}
+}
+
+// ============================================================================
+// Conversion helpers: Single operation → Batch format
+// ============================================================================
+
+/**
+ * Convert single TileDiff to batch AreaDiff
+ * Useful for backward compatibility during migration
+ */
+export function tileDiffToAreaDiff(tileDiff: TileDiff, source: DiffSource = DiffSource.USER): AreaDiff {
+	const change: AreaChange = {
+		tileId: tileDiff.tileId,
+		before: tileDiff.before
+			? {
+					position: tileDiff.before.position!,
+					size: dimensionsToSize(tileDiff.before.size!.width, tileDiff.before.size!.height),
+				}
+			: null,
+		after: tileDiff.after
+			? {
+					position: tileDiff.after.position!,
+					size: dimensionsToSize(tileDiff.after.size!.width, tileDiff.after.size!.height),
+				}
+			: null,
+	}
+
+	return {
+		diff: [change],
+		meta: {
+			operationType: tileDiff.operationType,
+			source,
+		},
+	}
+}
+
+/**
+ * Convert single RowDiff to batch RowDiffBatch
+ */
+export function rowDiffToRowDiffBatch(rowDiff: RowDiff, source: DiffSource = DiffSource.USER): RowDiffBatch {
+	const change: RowChange = {
+		rowId: rowDiff.rowId,
+		before: rowDiff.before,
+		after: rowDiff.after,
+	}
+
+	return {
+		diff: [change],
+		meta: {
+			operationType: rowDiff.operationType,
+			source,
+		},
+	}
+}
+
+// ============================================================================
+// Batch diff creation helpers
+// ============================================================================
+
+/**
+ * Create batch AreaDiff for placing a tile from pool onto board
+ */
+export function createPlaceAreaDiff(
+	tile: Tile,
+	position: CellPosition,
+	boardId: string,
+	source: DiffSource = DiffSource.USER,
+): AreaDiff {
+	return {
+		diff: [
+			{
+				tileId: tile.id,
+				before: null,
+				after: {
+					position,
+					size: dimensionsToSize(tile.size.width, tile.size.height),
+				},
+			},
+		],
+		meta: {
+			operationType: "PLACE_TILE",
+			source,
+		},
+	}
+}
+
+/**
+ * Create batch AreaDiff for removing a tile from board to pool
+ */
+export function createRemoveAreaDiff(tile: Tile, source: DiffSource = DiffSource.USER): AreaDiff {
+	if (!tile.position) {
+		throw new Error(`Cannot remove tile ${tile.id} without position`)
+	}
+
+	return {
+		diff: [
+			{
+				tileId: tile.id,
+				before: {
+					position: tile.position,
+					size: dimensionsToSize(tile.size.width, tile.size.height),
+				},
+				after: null,
+			},
+		],
+		meta: {
+			operationType: "REMOVE_TILE",
+			source,
+		},
+	}
+}
+
+/**
+ * Create batch AreaDiff for resizing a tile at its current position
+ */
+export function createResizeAreaDiff(
+	tile: Tile,
+	newSize: TileAreaSize,
+	source: DiffSource = DiffSource.USER,
+): AreaDiff {
+	if (!tile.position) {
+		throw new Error(`Cannot resize tile ${tile.id} without position`)
+	}
+
+	return {
+		diff: [
+			{
+				tileId: tile.id,
+				before: {
+					position: tile.position,
+					size: dimensionsToSize(tile.size.width, tile.size.height),
+				},
+				after: {
+					position: tile.position,
+					size: newSize,
+				},
+			},
+		],
+		meta: {
+			operationType: "RESIZE_TILE",
+			source,
+		},
+	}
+}
+
+/**
+ * Create batch AreaDiff for swapping two tiles
+ * This creates a batch operation that swaps positions
+ */
+export function createSwapAreasDiff(tile1: Tile, tile2: Tile, source: DiffSource = DiffSource.USER): AreaDiff {
+	if (!tile1.position || !tile2.position) {
+		throw new Error("Cannot swap tiles without positions")
+	}
+
+	return {
+		diff: [
+			{
+				tileId: tile1.id,
+				before: {
+					position: tile1.position,
+					size: dimensionsToSize(tile1.size.width, tile1.size.height),
+				},
+				after: {
+					position: tile2.position,
+					size: dimensionsToSize(tile1.size.width, tile1.size.height),
+				},
+			},
+			{
+				tileId: tile2.id,
+				before: {
+					position: tile2.position,
+					size: dimensionsToSize(tile2.size.width, tile2.size.height),
+				},
+				after: {
+					position: tile1.position,
+					size: dimensionsToSize(tile2.size.width, tile2.size.height),
+				},
+			},
+		],
+		meta: {
+			operationType: "SWAP_TILE",
+			source,
+		},
+	}
+}
+
+/**
+ * Create batch RowDiffBatch for inserting a new row
+ */
+export function createInsertRowDiff(rowId: string, order: number, source: DiffSource = DiffSource.USER): RowDiffBatch {
+	return {
+		diff: [
+			{
+				rowId,
+				before: null,
+				after: { order },
+			},
+		],
+		meta: {
+			operationType: "INSERT_ROW",
+			source,
+		},
+	}
+}
+
+/**
+ * Create batch RowDiffBatch for removing a row
+ */
+export function createRemoveRowDiff(rowId: string, order: number, source: DiffSource = DiffSource.USER): RowDiffBatch {
+	return {
+		diff: [
+			{
+				rowId,
+				before: { order },
+				after: null,
+			},
+		],
+		meta: {
+			operationType: "REMOVE_ROW",
+			source,
+		},
+	}
 }
