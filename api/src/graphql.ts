@@ -70,8 +70,15 @@ export class AreaChangeInput {
     meta: AreaMetaInput;
 }
 
+export class RowTilePositionInput {
+    tileId: string;
+    x: number;
+    size: TileAreaSize;
+}
+
 export class RowStateInput {
     order: number;
+    tiles?: Nullable<RowTilePositionInput[]>;
 }
 
 export class RowChangeItemInput {
@@ -197,8 +204,15 @@ export class AreaChange {
     meta: AreaMeta;
 }
 
+export class RowTilePosition {
+    tileId: string;
+    x: number;
+    size: TileAreaSize;
+}
+
 export class RowState {
     order: number;
+    tiles?: Nullable<RowTilePosition[]>;
 }
 
 export class RowChangeItem {

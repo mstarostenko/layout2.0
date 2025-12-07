@@ -49,10 +49,16 @@ export interface Imprint {
 	pool: Tile[] // Tiles available but not placed on board
 }
 
+export interface RowTilePosition {
+	tileId: string
+	x: number
+	size: string
+}
+
 export interface RowChangeItem {
 	rowId: string
-	before: { order: number } | null
-	after: { order: number } | null
+	before: { order: number; tiles?: RowTilePosition[] } | null
+	after: { order: number; tiles?: RowTilePosition[] } | null
 }
 
 export interface RowChange {

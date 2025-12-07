@@ -192,14 +192,31 @@ input AreaChangeInput {
 }
 
 """
+RowTilePosition - position of a tile in a row (for REMOVE_ROW undo)
+"""
+type RowTilePosition {
+	tileId: String!
+	x: Int!
+	size: TileAreaSize!
+}
+
+input RowTilePositionInput {
+	tileId: String!
+	x: Int!
+	size: TileAreaSize!
+}
+
+"""
 RowState - state for row operations
 """
 type RowState {
 	order: Float!
+	tiles: [RowTilePosition!]
 }
 
 input RowStateInput {
 	order: Float!
+	tiles: [RowTilePositionInput!]
 }
 
 """

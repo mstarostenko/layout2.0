@@ -3,7 +3,7 @@
  * Shared between client and server
  */
 
-import type { Imprint, Board, Row, RowChange } from "../types";
+import type { Imprint, Board, Row, Tile, RowChange } from "../types";
 import { tileForPool } from "../helpers";
 
 /**
@@ -16,7 +16,7 @@ function canRevertCommit(_imprint: Imprint, _change: RowChange): boolean {
 
 /**
  * Private: Revert REMOVE_ROW (pure application without checks)
- * UNDO for REMOVE means INSERT the row back (tiles stay in pool, don't auto-place)
+ * UNDO for REMOVE means INSERT the row back and restore tiles to their positions
  */
 function revertCommit(imprint: Imprint, change: RowChange): Imprint {
   const item = change.diff[0];
@@ -37,6 +37,7 @@ function revertCommit(imprint: Imprint, change: RowChange): Imprint {
   updatedRows.push(newRow);
   updatedRows.sort((a, b) => a.order - b.order);
 
+  // Create empty cells for the row
   const newCells = [
     { position: { x: 0, rowId: item.rowId }, tile: null },
     { position: { x: 1, rowId: item.rowId }, tile: null },
@@ -44,14 +45,48 @@ function revertCommit(imprint: Imprint, change: RowChange): Imprint {
     { position: { x: 3, rowId: item.rowId }, tile: null },
   ];
 
+  let updatedCells = [...imprint.board.cells, ...newCells];
+  let updatedPool = imprint.pool;
+
+  // Restore tiles if they were saved (after inversion, original before.tiles is now in after.tiles)
+  if (item.after!.tiles && item.after!.tiles.length > 0) {
+    for (const tilePos of item.after!.tiles) {
+      // Find tile in pool
+      const tile = updatedPool.find((t) => t.id === tilePos.tileId);
+      if (!tile) {
+        // Tile not found in pool, skip (might have been placed elsewhere)
+        continue;
+      }
+
+      // Restore tile on board at original position
+      const restoredTile: Tile = {
+        ...tile,
+        boardId: imprint.board.id,
+        position: { x: tilePos.x, rowId: item.rowId },
+        size: tilePos.size, // Use original size from commit
+      };
+
+      // Update cells - set tile at position
+      updatedCells = updatedCells.map((cell) => {
+        if (cell.position.rowId === item.rowId && cell.position.x === tilePos.x) {
+          return { ...cell, tile: restoredTile };
+        }
+        return cell;
+      });
+
+      // Remove from pool
+      updatedPool = updatedPool.filter((t) => t.id !== tilePos.tileId);
+    }
+  }
+
   return {
     ...imprint,
     board: {
       ...imprint.board,
       rows: updatedRows,
-      cells: [...imprint.board.cells, ...newCells],
+      cells: updatedCells,
     },
-    pool: imprint.pool, // Tiles stay in pool, don't auto-place
+    pool: updatedPool,
   };
 }
 

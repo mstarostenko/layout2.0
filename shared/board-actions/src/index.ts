@@ -12,6 +12,7 @@ export type {
 	Imprint,
 	RowChange,
 	RowChangeItem,
+	RowTilePosition,
 	AreaChange,
 	AreaChangeItem,
 	AreaState,

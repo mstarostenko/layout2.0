@@ -22,11 +22,23 @@ export function createCommit(imprint: Imprint, rowId: string): RowChange {
 		throw new Error(`Cannot remove row: row ${rowId} not found`)
 	}
 
+	// Find all tiles on the row being removed
+	const tilesInRow = imprint.board.cells
+		.filter((c) => c.position.rowId === rowId && c.tile)
+		.map((c) => ({
+			tileId: c.tile!.id,
+			x: c.position.x,
+			size: c.tile!.size,
+		}))
+
 	const change: RowChange = {
 		diff: [
 			{
 				rowId: row.id,
-				before: { order: row.order },
+				before: {
+					order: row.order,
+					tiles: tilesInRow.length > 0 ? tilesInRow : undefined,
+				},
 				after: null,
 			},
 		],
