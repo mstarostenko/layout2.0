@@ -40,12 +40,12 @@ function revertCommit(imprint: Imprint, change: AreaChange): Imprint {
 	const item = change.diff[0]
 	const tile = findTileInImprint(imprint, item.tileId)!
 
-	// Place tile back on board at before position
+	// Place tile back on board at after position (after inversion)
 	const updatedTile: Tile = {
 		...tile,
 		boardId: imprint.board.id,
-		position: item.before!.position,
-		size: item.before!.size,
+		position: item.after!.position,
+		size: item.after!.size,
 	}
 
 	// Update cells to place tile

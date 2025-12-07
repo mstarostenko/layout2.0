@@ -82,11 +82,11 @@ function revertCommit(imprint: Imprint, change: AreaChange): Imprint {
 		// Remove from current position
 		updated = updateBoardCellsAfterRemoval(updated, tile.id)
 
-		// Place at before position
+		// Place at after position (after inversion)
 		const updatedTile: Tile = {
 			...tile,
-			position: item.before!.position,
-			size: item.before!.size,
+			position: item.after!.position,
+			size: item.after!.size,
 		}
 
 		updated = updateBoardCellsAfterPlacement(updated, updatedTile)
