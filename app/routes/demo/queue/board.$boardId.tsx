@@ -20,9 +20,9 @@ import {
 import type { DragEndEvent, DragStartEvent } from "@dnd-kit/core";
 import { useState } from "react";
 import type { ShouldRevalidateFunction } from "react-router";
-import { Board } from "~/components/board/Board";
-import { TileExplorer } from "~/components/board/TileExplorer";
-import { TileItem } from "~/components/board/TileItem";
+import { Board } from "~/features/board/components/layoutEditor/board/Board";
+import { TileExplorer } from "~/features/board/components/layoutEditor/TileExplorer/TileExplorer";
+import { TileItem } from "~/features/board/components/layoutEditor/TileExplorer/TileItem";
 import { ConflictToast } from "~/components/shared/ConflictToast";
 import {
   APPLY_AREA_CHANGES_MUTATION,
@@ -30,7 +30,7 @@ import {
   APPLY_SECTION_CHANGES_MUTATION,
   GET_IMPRINT_QUERY,
 } from "~/graphql/queries";
-import { useBoardQueue } from "~/hooks/useBoardQueue";
+import { useBoard } from "~/features/board/components/layoutEditor/board/hooks/useBoard";
 import { graphqlRequest } from "~/server/graphql";
 import type { Imprint } from "~/types/board";
 export function meta({ params }: { params: { boardId: string } }) {
@@ -187,7 +187,7 @@ export default function QueueBoardPage({
     redo,
     canUndo,
     canRedo,
-  } = useBoardQueue({
+  } = useBoard({
     boardId,
     onConflict: (_board, _history) => {
       setShowConflictToast(true);

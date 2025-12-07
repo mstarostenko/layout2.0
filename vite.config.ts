@@ -25,7 +25,7 @@ export default defineConfig({
 		reactRouter(),
 		reactRouterHonoServer({
 			dev: {
-				exclude: [/^\/(resources)\/.+/],
+				exclude: [/^\/(resources)\/.+/, /^\/(shared)\/.+/],
 			},
 		}),
 		tsconfigPaths(),
@@ -41,5 +41,9 @@ export default defineConfig({
 		open: true,
 		// biome-ignore lint/style/noProcessEnv: Its ok to use process.env here
 		port: Number(process.env.PORT || 4280),
+		fs: {
+			// Allow serving files from shared packages
+			allow: [".", "./shared"],
+		},
 	},
 })

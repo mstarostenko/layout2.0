@@ -107,6 +107,38 @@ export const APPLY_SECTION_CHANGES_MUTATION = `
           board {
             id
             version
+            width
+            rows {
+              id
+              order
+              createdAt
+            }
+            cells {
+              position {
+                x
+                rowId
+              }
+              tile {
+                id
+                boardId
+                position {
+                  x
+                  rowId
+                }
+                size
+              }
+            }
+            updatedAt
+            updatedBy
+          }
+          pool {
+            id
+            boardId
+            position {
+              x
+              rowId
+            }
+            size
           }
         }
       }
@@ -170,6 +202,38 @@ export const APPLY_ROW_CHANGES_MUTATION = `
           board {
             id
             version
+            width
+            rows {
+              id
+              order
+              createdAt
+            }
+            cells {
+              position {
+                x
+                rowId
+              }
+              tile {
+                id
+                boardId
+                position {
+                  x
+                  rowId
+                }
+                size
+              }
+            }
+            updatedAt
+            updatedBy
+          }
+          pool {
+            id
+            boardId
+            position {
+              x
+              rowId
+            }
+            size
           }
         }
       }
@@ -233,6 +297,38 @@ export const APPLY_AREA_CHANGES_MUTATION = `
           board {
             id
             version
+            width
+            rows {
+              id
+              order
+              createdAt
+            }
+            cells {
+              position {
+                x
+                rowId
+              }
+              tile {
+                id
+                boardId
+                position {
+                  x
+                  rowId
+                }
+                size
+              }
+            }
+            updatedAt
+            updatedBy
+          }
+          pool {
+            id
+            boardId
+            position {
+              x
+              rowId
+            }
+            size
           }
         }
       }

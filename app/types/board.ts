@@ -2,7 +2,7 @@
  * Core domain types for the Board system
  */
 
-import type { TileAreaSize } from "./diff"
+import type { TileAreaSize, CellPosition } from "./diff"
 
 /**
  * Valid tile sizes
@@ -139,8 +139,6 @@ export function calculateTileArea(dimensions: Dimensions): number {
 // ============================================================================
 // NEW TYPES FOR BATCH DIFF ARCHITECTURE (Phase 1: Backward compatible)
 // ============================================================================
-
-import type { TileAreaSize, CellPosition } from "./diff"
 
 /**
  * TileArea - placement entity (position + size + tile reference)

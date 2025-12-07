@@ -88,29 +88,32 @@
 
 import React, { useEffect, useState } from "react";
 import { useFetcher, useLoaderData } from "react-router";
-import type { Board, Cell, Dimensions, Imprint, Position, Row, Tile } from "~/types/board";
 import type {
-  AreaChange,
-  RowChange,
-  TileAreaSize,
-  CellPosition,
-} from "~/types/diff";
+  Board,
+  Cell,
+  Dimensions,
+  Imprint,
+  Position,
+  Row,
+  Tile,
+} from "~/types/board";
 import { DiffSource, dimensionsToSize } from "~/types/diff";
 import type { action } from "~/routes/demo/queue/board.$boardId";
 import { useHistory } from "./useHistory";
-import {
-  stripTypename,
-  applyAreaChangesBatch,
-  applyRowChangesBatch,
-  invertAreaChange,
-  invertRowChange,
-  createPlaceAreaChange,
-  createRemoveAreaChange,
-  createResizeAreaChange,
-  createSwapAreasChange,
-  createInsertRowChange,
-  createRemoveRowChange,
-} from "~/utils/diff";
+
+// Import action types
+import type { AreaChange } from "~/features/board/actions/tileAreas/diff";
+import type { RowChange } from "~/features/board/actions/rows/diff";
+import { invertCommit as invertAreaChange } from "~/features/board/actions/tileAreas/diff";
+import { invertCommit as invertRowChange } from "~/features/board/actions/rows/diff";
+
+// Import action functions
+import * as InsertRowAction from "~/features/board/actions/rows/insert";
+import * as RemoveRowAction from "~/features/board/actions/rows/remove";
+import * as PlaceTileAction from "~/features/board/actions/tileAreas/place";
+import * as ResizeTileAction from "~/features/board/actions/tileAreas/resize";
+import * as RemoveTileAction from "~/features/board/actions/tileAreas/remove";
+import * as SwapTileAction from "~/features/board/actions/tileAreas/swap";
 
 /* ============================================================================
    DEV UTILITIES
@@ -177,9 +180,12 @@ interface QueuedOperation {
 /**
  * Hook options
  */
-interface UseBoardQueueOptions {
+interface UseBoardOptions {
   boardId: string;
-  onConflict?: (serverBoard: Board, serverHistory: (AreaChange | RowChange)[]) => void;
+  onConflict?: (
+    serverBoard: Board,
+    serverHistory: (AreaChange | RowChange)[],
+  ) => void;
 }
 
 /* ============================================================================
@@ -203,19 +209,11 @@ interface UseBoardQueueOptions {
  * @param diff - Batch diff to apply (AreaChange or RowChange)
  * @returns New imprint with diff applied
  */
-function applyBatchDiffToImprint(imprint: Imprint, diff: AreaChange | RowChange): Imprint {
-  // Compute all tiles BEFORE modifying pool (needed for validation)
-  const allTiles = [
-    ...imprint.pool,
-    ...imprint.board.cells
-      .filter((c) => c.tile)
-      .map((c) => c.tile as Tile),
-  ];
-
-  let newPool = imprint.pool;
-  let newBoard = imprint.board;
-
-  // Handle AreaChange (batch area operations)
+function commitBatchDiffToImprint(
+  imprint: Imprint,
+  diff: AreaChange | RowChange,
+): Imprint {
+  // Handle AreaChange operations
   if (
     diff.meta.operationType === "PLACE_TILE" ||
     diff.meta.operationType === "RESIZE_TILE" ||
@@ -224,74 +222,39 @@ function applyBatchDiffToImprint(imprint: Imprint, diff: AreaChange | RowChange)
   ) {
     const areaDiff = diff as AreaChange;
 
-    // Update pool for each change
-    for (const change of areaDiff.diff) {
-      if (change.after === null) {
-        // REMOVE operation: tile removed from board, add back to pool
-        const tileInBoard = imprint.board.cells.find(
-          (c) => c.tile?.id === change.tileId,
-        )?.tile;
-        if (tileInBoard) {
-          const tile: Tile = {
-            ...tileInBoard,
-            boardId: null,
-            position: null,
-          };
-          newPool = [...newPool, tile];
-        }
-      } else if (change.before === null) {
-        // PLACE operation: tile added to board, remove from pool
-        newPool = newPool.filter((t) => t.id !== change.tileId);
-      }
-      // UPDATE operations (resize/move) don't affect pool
+    // Route to appropriate action based on operation type
+    switch (areaDiff.meta.operationType) {
+      case "PLACE_TILE":
+        return PlaceTileAction.commit(imprint, areaDiff);
+      case "RESIZE_TILE":
+        return ResizeTileAction.commit(imprint, areaDiff);
+      case "REMOVE_TILE":
+        return RemoveTileAction.commit(imprint, areaDiff);
+      case "SWAP_TILE":
+        return SwapTileAction.commit(imprint, areaDiff);
     }
-
-    // Apply batch to board (use allTiles from BEFORE pool modification)
-    newBoard = applyAreaChangesBatch(imprint.board, areaDiff, allTiles);
-
-    return {
-      ...imprint,
-      board: newBoard,
-      pool: newPool,
-    };
   }
 
-  // Handle RowChange (batch row operations)
-  if (diff.meta.operationType === "INSERT_ROW" || diff.meta.operationType === "REMOVE_ROW") {
+  // Handle RowChange operations
+  if (
+    diff.meta.operationType === "INSERT_ROW" ||
+    diff.meta.operationType === "REMOVE_ROW"
+  ) {
     const rowDiff = diff as RowChange;
 
-    // Update pool for REMOVE_ROW operations
-    if (diff.meta.operationType === "REMOVE_ROW") {
-      for (const change of rowDiff.diff) {
-        // Find all tiles in the row being removed
-        const tilesInRow = imprint.board.cells
-          .filter((c) => c.position.rowId === change.rowId && c.tile !== null)
-          .map((c) => c.tile!);
-
-        // Move tiles from removed row back to pool
-        if (tilesInRow.length > 0) {
-          const tilesForPool = tilesInRow.map((tile) => ({
-            ...tile,
-            boardId: null,
-            position: null,
-          }));
-          newPool = [...newPool, ...tilesForPool];
-        }
-      }
+    // Route to appropriate action
+    if (rowDiff.meta.operationType === "INSERT_ROW") {
+      return InsertRowAction.commit(imprint, rowDiff);
+    } else {
+      return RemoveRowAction.commit(imprint, rowDiff);
     }
-
-    // Apply batch to board
-    newBoard = applyRowChangesBatch(imprint.board, rowDiff);
-
-    return {
-      ...imprint,
-      board: newBoard,
-      pool: newPool,
-    };
   }
 
   // Should never reach here
-  console.error("[applyBatchDiffToImprint] Unknown operation type:", diff.meta.operationType);
+  console.error(
+    "[commitBatchDiffToImprint] Unknown operation type:",
+    diff.meta.operationType,
+  );
   return imprint;
 }
 
@@ -312,7 +275,7 @@ function applyBatchDiffToImprint(imprint: Imprint, diff: AreaChange | RowChange)
  * @param options.onConflict - Callback when server rejects optimistic update
  * @returns Board state and operations
  */
-export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
+export function useBoard({ boardId, onConflict }: UseBoardOptions) {
   // Get data from loader (server-side fetched)
   const loaderData = useLoaderData();
 
@@ -356,7 +319,7 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
 
     let result = imprint;
     for (const diff of pendingDiffs) {
-      result = applyBatchDiffToImprint(result, diff);
+      result = commitBatchDiffToImprint(result, diff);
     }
 
     return result;
@@ -371,10 +334,7 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
       .map((c) => c.tile as Tile),
   ];
 
-  const historyManager = useHistory({
-    initialBoard: imprint.board,
-    tiles: allTiles,
-  });
+  const historyManager = useHistory();
 
   /* ========================================================================
 	   QUEUE PROCESSOR
@@ -388,7 +348,9 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
    */
   // biome-ignore lint/correctness/useExhaustiveDependencies: processOperation and fetcher.state are intentionally not in deps
   useEffect(() => {
-    const pendingOps = queue.filter((op) => op.status === OperationStatus.PENDING);
+    const pendingOps = queue.filter(
+      (op) => op.status === OperationStatus.PENDING,
+    );
 
     // CRITICAL: Check ref guard FIRST before any other checks
     // This prevents race condition when fetcher.submit() triggers re-render
@@ -427,16 +389,11 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
     // Mark operation as PROCESSING in queue
     setQueue((prev) =>
       prev.map((op) =>
-        op.id === operation.id ? { ...op, status: OperationStatus.PROCESSING } : op,
+        op.id === operation.id
+          ? { ...op, status: OperationStatus.PROCESSING }
+          : op,
       ),
     );
-
-    // Build input for BFF action
-    const input = {
-      imprintId: boardId,
-      version: queueContextRef.current.latestVersion, // ⚠️ CRITICAL: Use ref to avoid stale closure!
-      diff: stripTypename(operation.diff) as AreaChange | RowChange, // Strip __typename from entire diff
-    };
 
     devLog("[useBoardQueue] processOperation:", {
       operationId: operation.id,
@@ -445,12 +402,42 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
       queueLength: queue.length,
     });
 
-    // Create FormData (action expects FormData)
-    const formData = new FormData();
-    formData.append("input", JSON.stringify(input));
+    // Submit to server via appropriate action
+    const diff = operation.diff;
+    const version = queueContextRef.current.latestVersion;
 
-    // Submit to BFF action via fetcher (fire-and-forget)
-    fetcher.submit(formData, { method: "POST" });
+    if (
+      diff.meta.operationType === "PLACE_TILE" ||
+      diff.meta.operationType === "RESIZE_TILE" ||
+      diff.meta.operationType === "REMOVE_TILE" ||
+      diff.meta.operationType === "SWAP_TILE"
+    ) {
+      const areaDiff = diff as AreaChange;
+      switch (areaDiff.meta.operationType) {
+        case "PLACE_TILE":
+          PlaceTileAction.submit(areaDiff, boardId, version, fetcher);
+          break;
+        case "RESIZE_TILE":
+          ResizeTileAction.submit(areaDiff, boardId, version, fetcher);
+          break;
+        case "REMOVE_TILE":
+          RemoveTileAction.submit(areaDiff, boardId, version, fetcher);
+          break;
+        case "SWAP_TILE":
+          SwapTileAction.submit(areaDiff, boardId, version, fetcher);
+          break;
+      }
+    } else if (
+      diff.meta.operationType === "INSERT_ROW" ||
+      diff.meta.operationType === "REMOVE_ROW"
+    ) {
+      const rowDiff = diff as RowChange;
+      if (rowDiff.meta.operationType === "INSERT_ROW") {
+        InsertRowAction.submit(rowDiff, boardId, version, fetcher);
+      } else {
+        RemoveRowAction.submit(rowDiff, boardId, version, fetcher);
+      }
+    }
 
     // NOTE: Response handling moved to separate useEffect watching fetcher.data
   };
@@ -477,7 +464,7 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
     queueContextRef.current.latestVersion = latestImprint.board.version;
 
     // Reset history
-    historyManager.resetHistory(latestImprint.board, latestHistory);
+    historyManager.resetHistory(latestHistory);
 
     // Show conflict message
     setConflictMessage(
@@ -513,7 +500,8 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
     // Update server state with new version
     if (response.latestImprint) {
       setImprint(response.latestImprint);
-      queueContextRef.current.latestVersion = response.latestImprint.board.version;
+      queueContextRef.current.latestVersion =
+        response.latestImprint.board.version;
     }
 
     // Remove operation from queue
@@ -591,7 +579,9 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
     }
 
     const response = fetcher.data;
-    const processingOp = queue.find((op) => op.status === OperationStatus.PROCESSING);
+    const processingOp = queue.find(
+      (op) => op.status === OperationStatus.PROCESSING,
+    );
 
     // Generate unique identifier for deduplication
     const responseId = `${processingOp?.id || "none"}-${response?.ok}-${response?.latestImprint?.board.version}`;
@@ -670,37 +660,32 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
    * Pool update is handled automatically by useMemo
    */
   const placeTile = async (tileId: string, position: Position) => {
-    // Use optimistic pool to find tile (in case it was just added optimistically)
-    const tile = optimisticImprint.pool.find((t) => t.id === tileId);
-    if (!tile) {
-      return;
+    try {
+      const commit = PlaceTileAction.createCommit(
+        optimisticImprint,
+        tileId,
+        position,
+      );
+      enqueueOperation(commit);
+    } catch (error) {
+      console.warn(`Failed to place tile: ${(error as Error).message}`);
     }
-
-    const cellPosition: CellPosition = {
-      x: position.x,
-      rowId: position.rowId,
-    };
-
-    const diff = createPlaceAreaChange(tile, cellPosition, boardId, DiffSource.USER);
-    enqueueOperation(diff);
   };
 
   /**
    * Resize a tile at its current position
    */
   const resizeTile = async (tileId: string, newSize: Dimensions) => {
-    // Find the tile from board cells
-    const placedTile = historyManager.board.cells.find(
-      (cell: Cell) => cell.tile?.id === tileId,
-    )?.tile;
-
-    if (!placedTile) {
-      return;
+    try {
+      const commit = ResizeTileAction.createCommit(
+        optimisticImprint,
+        tileId,
+        newSize,
+      );
+      enqueueOperation(commit);
+    } catch (error) {
+      console.warn(`Failed to resize tile: ${(error as Error).message}`);
     }
-
-    const newAreaSize = dimensionsToSize(newSize.width, newSize.height);
-    const diff = createResizeAreaChange(placedTile, newAreaSize, DiffSource.USER);
-    enqueueOperation(diff);
   };
 
   /**
@@ -710,36 +695,22 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
    * and enqueues the inverse operation to send to server.
    */
   const undo = () => {
-    if (historyManager.history.past.length === 0) {
+    const commit = historyManager.undo();
+
+    if (!commit) {
       return;
     }
 
-    // Get the last operation from history
-    const diffToUndo =
-      historyManager.history.past[historyManager.history.past.length - 1];
+    // Set source to UNDO immutably
+    const undoCommit = {
+      ...commit,
+      meta: {
+        ...commit.meta,
+        source: DiffSource.UNDO,
+      },
+    };
 
-    // Invert the diff based on its type
-    let invertedDiff: AreaChange | RowChange;
-    if (diffToUndo.meta.operationType === "PLACE_TILE" ||
-        diffToUndo.meta.operationType === "RESIZE_TILE" ||
-        diffToUndo.meta.operationType === "REMOVE_TILE" ||
-        diffToUndo.meta.operationType === "SWAP_TILE") {
-      invertedDiff = invertAreaChange(diffToUndo as AreaChange);
-    } else if (diffToUndo.meta.operationType === "INSERT_ROW" ||
-               diffToUndo.meta.operationType === "REMOVE_ROW") {
-      invertedDiff = invertRowChange(diffToUndo as RowChange);
-    } else {
-      console.error("Unknown diff type in undo");
-      return;
-    }
-
-    // Update history immediately (shift past -> future)
-    // This is reflected in UI immediately
-    historyManager.undo();
-
-    // Enqueue the inverted operation as UNDO to send to server
-    // (won't be added to history again because source !== "USER")
-    enqueueOperation(invertedDiff, DiffSource.UNDO);
+    enqueueOperation(undoCommit, DiffSource.UNDO);
   };
 
   /**
@@ -748,30 +719,15 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
    * @param afterRowId - ID of the row after which to insert (null = insert at beginning)
    */
   const insertRow = (afterRowId: string | null) => {
-    // Generate new row ID
-    const newRowId = crypto.randomUUID();
-
-    // Determine order for new row (always use integer order)
-    let newOrder: number;
-    if (afterRowId === null) {
-      // Insert at beginning (order = 0, backend will shift other rows)
-      newOrder = 0;
-    } else {
-      // Find the row to insert after
-      const afterRow = optimisticImprint.board.rows.find((r) => r.id === afterRowId);
-      if (!afterRow) {
-        console.warn(`Cannot insert row: row ${afterRowId} not found`);
-        return;
-      }
-
-      // Insert after this row with order = afterRow.order + 1
-      // Backend will shift all rows with order >= newOrder by +1
-      newOrder = afterRow.order + 1;
+    try {
+      const commit = InsertRowAction.createCommit(
+        optimisticImprint,
+        afterRowId,
+      );
+      enqueueOperation(commit);
+    } catch (error) {
+      console.warn(`Failed to insert row: ${(error as Error).message}`);
     }
-
-    // Create INSERT_ROW batch diff
-    const diff = createInsertRowChange(newRowId, newOrder, DiffSource.USER);
-    enqueueOperation(diff);
   };
 
   /**
@@ -781,16 +737,12 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
    * @param rowId - ID of the row to remove
    */
   const removeRow = (rowId: string) => {
-    // Find the row to remove
-    const row = optimisticImprint.board.rows.find((r) => r.id === rowId);
-    if (!row) {
-      console.warn(`Cannot remove row: row ${rowId} not found`);
-      return;
+    try {
+      const commit = RemoveRowAction.createCommit(optimisticImprint, rowId);
+      enqueueOperation(commit);
+    } catch (error) {
+      console.warn(`Failed to remove row: ${(error as Error).message}`);
     }
-
-    // Create REMOVE_ROW batch diff
-    const diff = createRemoveRowChange(rowId, row.order, DiffSource.USER);
-    enqueueOperation(diff);
   };
 
   /**
@@ -799,17 +751,22 @@ export function useBoardQueue({ boardId, onConflict }: UseBoardQueueOptions) {
    * They will be processed sequentially with proper conflict resolution
    */
   const redo = () => {
-    if (historyManager.history.future.length === 0) {
+    const commit = historyManager.redo();
+
+    if (!commit) {
       return;
     }
 
-    const nextDiff = historyManager.history.future[0];
+    // Set source to REDO immutably
+    const redoCommit = {
+      ...commit,
+      meta: {
+        ...commit.meta,
+        source: DiffSource.REDO,
+      },
+    };
 
-    // Update local history first (optimistic)
-    historyManager.redo();
-
-    // Enqueue the operation as REDO (won't be added to history again)
-    enqueueOperation(nextDiff, DiffSource.REDO);
+    enqueueOperation(redoCommit, DiffSource.REDO);
   };
 
   /* ========================================================================
