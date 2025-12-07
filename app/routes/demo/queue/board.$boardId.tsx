@@ -24,11 +24,15 @@ import { Board } from "~/components/board/Board";
 import { TileExplorer } from "~/components/board/TileExplorer";
 import { TileItem } from "~/components/board/TileItem";
 import { ConflictToast } from "~/components/shared/ConflictToast";
-import { APPLY_DIFF_MUTATION, GET_IMPRINT_QUERY } from "~/graphql/queries";
+import {
+  APPLY_AREA_CHANGES_MUTATION,
+  APPLY_ROW_CHANGES_MUTATION,
+  APPLY_SECTION_CHANGES_MUTATION,
+  GET_IMPRINT_QUERY,
+} from "~/graphql/queries";
 import { useBoardQueue } from "~/hooks/useBoardQueue";
 import { graphqlRequest } from "~/server/graphql";
 import type { Imprint } from "~/types/board";
-import type { ApplyDiffInput, ApplyDiffResponse } from "~/types/diff";
 export function meta({ params }: { params: { boardId: string } }) {
   return [
     { title: `Queue Board ${params.boardId} | Demo` },
@@ -61,27 +65,23 @@ export async function loader({ params }: { params: { boardId: string } }) {
 }
 
 /**
- * GraphQL mutation response wrapper
- */
-interface ApplyDiffMutationResponse {
-  applyDiff: ApplyDiffResponse;
-}
-
-/**
  * Action: BFF layer for applying diffs to board
  *
  * Pattern: Client→BFF→API
  * - Receives FormData from useFetcher
- * - Validates input
- * - Calls GraphQL API directly
- * - Returns response with conflict handling
+ * - Determines which mutation to call based on operation type
+ * - Calls GraphQL API directly with batch format
+ * - Returns response with problems-based error handling
  */
 export async function action({ request }: { request: Request }) {
   const formData = await request.formData();
   const inputJson = formData.get("input");
 
   if (typeof inputJson !== "string") {
-    return new Response(JSON.stringify({ ok: false, error: "Invalid input" }), {
+    return new Response(JSON.stringify({
+      data: null,
+      problems: [{ message: "Invalid input" }]
+    }), {
       status: 400,
       headers: { "Content-Type": "application/json" },
     });
@@ -91,89 +91,65 @@ export async function action({ request }: { request: Request }) {
 
   // biome-ignore lint/suspicious/noConsole: Debug logging
   console.log("[BFF Action] Received batch request:", {
-    diffType: batchInput.diff?.meta?.operationType,
+    operationType: batchInput.diff?.meta?.operationType,
     version: batchInput.version,
     changesCount: batchInput.diff?.diff?.length,
   });
 
-  // Convert batch format to legacy format for GraphQL API
-  // TODO: Update GraphQL API to support batch operations natively
-  const graphqlInput: {
-    imprintId: string;
-    version: number;
-    tileDiff?: any;
-    rowDiff?: any;
-  } = {
-    imprintId: batchInput.imprintId,
-    version: batchInput.version,
-  };
+  // Determine which mutation to use based on operation type
+  const operationType = batchInput.diff?.meta?.operationType;
 
-  // Helper to convert TileAreaSize enum to Dimensions object
-  const convertSize = (areaSize: string) => {
-    const match = areaSize.match(/w(\d)h(\d)/);
-    if (!match) return null;
-    return {
-      width: Number.parseInt(match[1]),
-      height: Number.parseInt(match[2]),
-    };
-  };
+  let mutation: string;
+  let mutationName: string;
 
-  // Extract first change from batch and convert to legacy format
-  if (batchInput.diff?.meta) {
-    const { meta, diff } = batchInput.diff;
-
-    if (meta.operationType === "INSERT_ROW" || meta.operationType === "REMOVE_ROW") {
-      // Convert RowDiffBatch to legacy RowDiff
-      const firstChange = diff[0];
-      graphqlInput.rowDiff = {
-        rowId: firstChange.rowId,
-        before: firstChange.before,
-        after: firstChange.after,
-        operationType: meta.operationType,
-      };
-    } else {
-      // Convert AreaDiff to legacy TileDiff
-      const firstChange = diff[0];
-
-      // Convert before state (if present)
-      const before = firstChange.before ? {
-        boardId: batchInput.imprintId,
-        position: firstChange.before.position,
-        size: convertSize(firstChange.before.size),
-      } : null;
-
-      // Convert after state (if present)
-      const after = firstChange.after ? {
-        boardId: batchInput.imprintId,
-        position: firstChange.after.position,
-        size: convertSize(firstChange.after.size),
-      } : null;
-
-      graphqlInput.tileDiff = {
-        tileId: firstChange.tileId,
-        before,
-        after,
-        operationType: meta.operationType,
-      };
-    }
+  if (operationType === "INSERT_SECTION" || operationType === "REMOVE_SECTION") {
+    mutation = APPLY_SECTION_CHANGES_MUTATION;
+    mutationName = "applySectionChanges";
+  } else if (operationType === "INSERT_ROW" || operationType === "REMOVE_ROW") {
+    mutation = APPLY_ROW_CHANGES_MUTATION;
+    mutationName = "applyRowChanges";
+  } else {
+    // PLACE_TILE, RESIZE_TILE, REMOVE_TILE, SWAP_TILE
+    mutation = APPLY_AREA_CHANGES_MUTATION;
+    mutationName = "applyAreaChanges";
   }
 
-  // Call GraphQL API directly (no intermediate API layer)
-  const response = await graphqlRequest<ApplyDiffMutationResponse>(
-    APPLY_DIFF_MUTATION,
+  // Call GraphQL API directly with batch format
+  const response = await graphqlRequest<any>(
+    mutation,
     {
-      input: graphqlInput,
+      input: {
+        imprintId: batchInput.imprintId,
+        version: batchInput.version,
+        diff: batchInput.diff,
+      },
     },
   );
 
+  const mutationResult = response[mutationName];
+
   // biome-ignore lint/suspicious/noConsole: Debug logging
   console.log("[BFF Action] GraphQL response:", {
-    ok: response.applyDiff.ok,
-    latestVersion: response.applyDiff.latestVersion,
-    imprintVersion: response.applyDiff.latestImprint?.board.version,
+    hasProblems: mutationResult.problems.length > 0,
+    boardVersion: mutationResult.data.board.version,
   });
 
-  return response.applyDiff;
+  // Convert new {data, problems} format to legacy {ok, latestImprint} format
+  // for backward compatibility with useBoardQueue
+  if (mutationResult.problems.length === 0) {
+    // Success: no problems
+    return {
+      ok: true,
+      latestImprint: mutationResult.data,
+    };
+  } else {
+    // Conflict: has problems (version mismatch)
+    return {
+      ok: false,
+      latestImprint: mutationResult.problems[0].latestImprint,
+      latestHistory: [], // TODO: Include history from backend
+    };
+  }
 }
 
 /**

@@ -13,26 +13,14 @@ export interface Row {
   createdAt: string;   // ISO timestamp
 }
 
-/**
- * Position on the board grid using stable row IDs
- */
-export interface Position {
-  x: number;      // 0-3 (board is always 4 cells wide)
-  rowId: string;  // ID of the row (stable reference)
-}
-
-export interface Dimensions {
-  width: 1 | 2 | 3;
-  height: 1 | 2 | 3;
-}
 
 /**
  * Cell in the board grid
  * References row by stable ID instead of numeric y-coordinate
  */
 export interface Cell {
-  x: number;      // 0-3
-  rowId: string;  // References Row.id
+  x: number;
+  rowId: string;
   tile: Tile | null;
 }
 
@@ -43,6 +31,7 @@ export interface Cell {
 export interface Board {
   id: string;
   version: number;
+  history: BoardChange[];  // History of all changes applied to this board
   width: 4;
   rows: Row[];    // Array of rows with stable IDs (height = rows.length)
   cells: Cell[];
@@ -53,41 +42,9 @@ export interface Board {
 export interface Tile {
   id: string;
   boardId: string | null;
-  position: Position | null;
-  size: Dimensions;
+  position: CellPosition | null;
+  size: TileAreaSize;  // Use TileAreaSize enum instead of Dimensions object
 }
-
-export interface ConflictInfo {
-  expectedVersion: number;
-  actualVersion: number;
-  conflictingOperation?: string;
-  updatedBy?: string;
-}
-
-export interface BoardOperationResult {
-  success: boolean;
-  board?: Board;
-  conflict?: ConflictInfo;
-  appliedVersion: number;
-}
-
-export type OperationType = 'PLACE_TILE' | 'RESIZE_TILE' | 'REMOVE_TILE' | 'SWAP_TILES' | 'INSERT_ROW' | 'REMOVE_ROW';
-
-export interface TileDiff {
-  tileId: string;
-  before: Partial<Tile> | null; // null for insert operations
-  after: Partial<Tile> | null;  // null for delete operations
-  operationType: 'PLACE_TILE' | 'RESIZE_TILE' | 'REMOVE_TILE' | 'SWAP_TILES';
-}
-
-export interface RowDiff {
-  rowId: string;
-  before: { order: number } | null; // null for insert operations
-  after: { order: number } | null;  // null for delete operations
-  operationType: 'INSERT_ROW' | 'REMOVE_ROW';
-}
-
-export type Diff = TileDiff | RowDiff;
 
 export interface Imprint {
   id: string;
@@ -95,15 +52,8 @@ export interface Imprint {
   pool: Tile[];
 }
 
-export interface DiffMutationResponse {
-  ok: boolean;
-  latestVersion?: number;
-  latestImprint?: Imprint;
-  latestHistory?: Diff[];
-}
-
 // ============================================================================
-// NEW TYPES FOR BATCH DIFF ARCHITECTURE (Phase 1: Backward compatible)
+// BATCH DIFF ARCHITECTURE TYPES
 // ============================================================================
 
 /**
@@ -160,7 +110,7 @@ export interface AreaState {
   size: TileAreaSize;
 }
 
-export interface AreaChange {
+export interface AreaChangeItem {
   tileId: string;
   before: AreaState | null; // null for PLACE operation
   after: AreaState | null;  // null for REMOVE operation
@@ -171,8 +121,8 @@ export interface AreaMeta {
   source: DiffSource;
 }
 
-export interface AreaDiff {
-  diff: AreaChange[];
+export interface AreaChange {
+  diff: AreaChangeItem[];
   meta: AreaMeta;
 }
 
@@ -184,7 +134,7 @@ export interface RowState {
   order: number;
 }
 
-export interface RowChange {
+export interface RowChangeItem {
   rowId: string;
   before: RowState | null; // null for INSERT operation
   after: RowState | null;  // null for REMOVE operation
@@ -195,8 +145,8 @@ export interface RowMeta {
   source: DiffSource;
 }
 
-export interface RowDiffBatch {
-  diff: RowChange[];
+export interface RowChange {
+  diff: RowChangeItem[];
   meta: RowMeta;
 }
 
@@ -210,7 +160,7 @@ export interface SectionState {
   media?: string;
 }
 
-export interface SectionChange {
+export interface SectionChangeItem {
   sectionId: string;
   before: SectionState | null; // null for INSERT operation
   after: SectionState | null;  // null for REMOVE operation
@@ -221,8 +171,8 @@ export interface SectionMeta {
   source: DiffSource;
 }
 
-export interface SectionDiff {
-  diff: SectionChange[];
+export interface SectionChange {
+  diff: SectionChangeItem[];
   meta: SectionMeta;
 }
 
@@ -283,19 +233,19 @@ export interface ApplyBoardChangesResponse {
 
 export interface AreaChangeHistory {
   __typename: 'AreaChange';
-  diff: AreaChange[];
+  diff: AreaChangeItem[];
   meta: AreaMeta;
 }
 
 export interface RowChangeHistory {
   __typename: 'RowChange';
-  diff: RowChange[];
+  diff: RowChangeItem[];
   meta: RowMeta;
 }
 
 export interface SectionChangeHistory {
   __typename: 'SectionChange';
-  diff: SectionChange[];
+  diff: SectionChangeItem[];
   meta: SectionMeta;
 }
 
@@ -305,17 +255,17 @@ export type BoardChange = AreaChangeHistory | RowChangeHistory | SectionChangeHi
 // Helper type guards
 // ============================================================================
 
-export function isAreaDiff(diff: any): diff is AreaDiff {
+export function isAreaChange(diff: any): diff is AreaChange {
   return diff && 'meta' in diff && 'operationType' in diff.meta &&
     ['PLACE_TILE', 'RESIZE_TILE', 'REMOVE_TILE', 'SWAP_TILE'].includes(diff.meta.operationType);
 }
 
-export function isRowDiffBatch(diff: any): diff is RowDiffBatch {
+export function isRowChange(diff: any): diff is RowChange {
   return diff && 'meta' in diff && 'operationType' in diff.meta &&
     ['INSERT_ROW', 'REMOVE_ROW'].includes(diff.meta.operationType);
 }
 
-export function isSectionDiff(diff: any): diff is SectionDiff {
+export function isSectionChange(diff: any): diff is SectionChange {
   return diff && 'meta' in diff && 'operationType' in diff.meta &&
     ['INSERT_SECTION', 'REMOVE_SECTION'].includes(diff.meta.operationType);
 }
@@ -325,14 +275,14 @@ export function isSectionDiff(diff: any): diff is SectionDiff {
 // ============================================================================
 
 /**
- * Convert old Dimensions to new TileAreaSize enum
+ * Convert width/height to TileAreaSize enum
  */
-export function dimensionsToSize(dimensions: Dimensions): TileAreaSize {
-  return `w${dimensions.width}h${dimensions.height}` as TileAreaSize;
+export function dimensionsToSize(width: 1 | 2 | 3, height: 1 | 2 | 3): TileAreaSize {
+  return `w${width}h${height}` as TileAreaSize;
 }
 
 /**
- * Convert new TileAreaSize enum to old Dimensions
+ * Convert TileAreaSize enum to width/height
  */
 export function sizeToWidthHeight(size: TileAreaSize): { width: 1 | 2 | 3; height: 1 | 2 | 3 } {
   const match = size.match(/w(\d)h(\d)/);

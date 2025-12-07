@@ -5,6 +5,7 @@
 import { useDraggable } from "@dnd-kit/core"
 import { CSS } from "@dnd-kit/utilities"
 import type { Tile } from "~/types/board"
+import { sizeToWidthHeight } from "~/types/diff"
 
 interface TileItemProps {
 	tile: Tile
@@ -47,7 +48,7 @@ export function TileItem({ tile, isDragging: isDraggingProp }: TileItemProps) {
 					<div>
 						<div className="font-semibold text-gray-800">{tile.id}</div>
 						<div className="text-gray-600 text-sm">
-							Size: {tile.size.width}×{tile.size.height}
+							Size: {sizeToWidthHeight(tile.size).width}×{sizeToWidthHeight(tile.size).height}
 						</div>
 					</div>
 				</div>

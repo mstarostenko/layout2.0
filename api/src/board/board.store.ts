@@ -8,19 +8,15 @@ import {
   Board,
   Cell,
   Tile,
-  TileDiff,
-  RowDiff,
-  Diff,
-  DiffMutationResponse,
   Imprint,
   Row,
-  // New batch types
-  AreaDiff,
+  // New batch types (renamed for consistency)
   AreaChange,
-  RowDiffBatch,
+  AreaChangeItem,
   RowChange,
-  SectionDiff,
+  RowChangeItem,
   SectionChange,
+  SectionChangeItem,
   ApplyBoardChangesResponse,
   ApplyBoardChangesProblem,
   TileAreaSize,
@@ -28,11 +24,12 @@ import {
   dimensionsToSize,
   sizeToWidthHeight,
   DiffSource,
+  BoardChange,
 } from './board.types';
 
 interface BoardWithHistory {
   board: Board;
-  history: Diff[];
+  history: BoardChange[];
 }
 
 interface DataStore {
@@ -62,14 +59,14 @@ export class BoardStore {
     const board1 = this.createEmptyBoard('board-1', 4, 5);
     this.store.boards.set('board-1', { board: board1, history: [] });
 
-    // Create demo tiles
+    // Create demo tiles with TileAreaSize enum strings
     const demoTiles: Tile[] = [
-      { id: 'A', boardId: null, position: null, size: { width: 1, height: 1 } },
-      { id: 'B', boardId: null, position: null, size: { width: 1, height: 1 } },
-      { id: 'C', boardId: null, position: null, size: { width: 1, height: 1 } },
-      { id: 'D', boardId: null, position: null, size: { width: 1, height: 1 } },
-      { id: 'E', boardId: null, position: null, size: { width: 1, height: 1 } },
-      { id: 'F', boardId: null, position: null, size: { width: 1, height: 1 } },
+      { id: 'A', boardId: null, position: null, size: TileAreaSize.w1h1 },
+      { id: 'B', boardId: null, position: null, size: TileAreaSize.w1h1 },
+      { id: 'C', boardId: null, position: null, size: TileAreaSize.w1h1 },
+      { id: 'D', boardId: null, position: null, size: TileAreaSize.w1h1 },
+      { id: 'E', boardId: null, position: null, size: TileAreaSize.w1h1 },
+      { id: 'F', boardId: null, position: null, size: TileAreaSize.w1h1 },
     ];
 
     for (const tile of demoTiles) {
@@ -106,6 +103,7 @@ export class BoardStore {
     return {
       id,
       version: 0,
+      history: [],
       width: 4,
       rows,
       cells,
@@ -180,17 +178,20 @@ export class BoardStore {
       return board;
     }
 
+    // Convert TileAreaSize to dimensions for calculations
+    const { width, height } = sizeToWidthHeight(tile.size);
+
     // Get rows sorted by order to determine which rows the tile spans
     const sortedRows = [...board.rows].sort((a, b) => a.order - b.order);
     const startRowIndex = sortedRows.findIndex(r => r.id === startRow.id);
-    const rowsToOccupy = sortedRows.slice(startRowIndex, startRowIndex + tile.size.height);
+    const rowsToOccupy = sortedRows.slice(startRowIndex, startRowIndex + height);
 
     const occupiedRowIds = new Set(rowsToOccupy.map(r => r.id));
 
     const updatedCells = board.cells.map((cell) => {
       const isOccupied =
         cell.x >= tilePos.x &&
-        cell.x < tilePos.x + tile.size.width &&
+        cell.x < tilePos.x + width &&
         occupiedRowIds.has(cell.rowId);
 
       if (isOccupied) {
@@ -279,113 +280,6 @@ export class BoardStore {
   }
 
   /**
-   * Apply a row diff to board state
-   *
-   * IMPORTANT: Operation type is determined by before/after structure (Diff Pattern),
-   * NOT by operationType field (which is just a label for type discrimination).
-   *
-   * - before=null, after=present → INSERT
-   * - before=present, after=null → REMOVE
-   * - before=present, after=present → UPDATE
-   *
-   * This allows undo/redo to work naturally by simply swapping before/after,
-   * without needing to change operationType or have separate undo logic.
-   *
-   * Operations are idempotent - applying the same diff multiple times has same effect as once.
-   */
-  private applyRowDiff(board: Board, diff: RowDiff): Board {
-    // INSERT operation: before=null, after=present
-    if (diff.before === null && diff.after !== null) {
-      // ✅ 1. Idempotency check - skip if row already exists
-      const rowExists = board.rows.some((r) => r.id === diff.rowId);
-      if (rowExists) {
-        console.log(`[applyRowDiff] Row ${diff.rowId} already exists, skipping (idempotent)`);
-        return board;
-      }
-
-      const newRow: Row = {
-        id: diff.rowId,
-        order: diff.after.order,
-        createdAt: new Date().toISOString(),
-      };
-
-      // ✅ 2. Recalculate order for all rows >= newRow.order (shift them by +1)
-      const updatedRows = board.rows.map((row) => {
-        if (row.order >= newRow.order) {
-          return { ...row, order: row.order + 1 };
-        }
-        return row;
-      });
-
-      // ✅ 3. Add new row and sort by order
-      updatedRows.push(newRow);
-      updatedRows.sort((a, b) => a.order - b.order);
-
-      // ✅ 4. Create 4 empty cells for the new row (board is always 4 cells wide)
-      const newCells: Cell[] = [
-        { x: 0, rowId: diff.rowId, tile: null },
-        { x: 1, rowId: diff.rowId, tile: null },
-        { x: 2, rowId: diff.rowId, tile: null },
-        { x: 3, rowId: diff.rowId, tile: null },
-      ];
-
-      return {
-        ...board,
-        rows: updatedRows,
-        cells: [...board.cells, ...newCells],
-      };
-    }
-
-    // REMOVE operation: before=present, after=null
-    if (diff.before !== null && diff.after === null) {
-      // ✅ 1. Idempotency check - skip if row doesn't exist
-      const rowExists = board.rows.some((r) => r.id === diff.rowId);
-      if (!rowExists) {
-        console.log(`[applyRowDiff] Row ${diff.rowId} does not exist, skipping (idempotent)`);
-        return board;
-      }
-
-      // ✅ 2. Get order of the row being removed
-      const removedRow = board.rows.find((r) => r.id === diff.rowId)!;
-      const removedOrder = removedRow.order;
-
-      // ✅ 3. Remove row and recalculate order for rows > removedOrder (shift them by -1)
-      const updatedRows = board.rows
-        .filter((r) => r.id !== diff.rowId)
-        .map((row) => {
-          if (row.order > removedOrder) {
-            return { ...row, order: row.order - 1 };
-          }
-          return row;
-        })
-        .sort((a, b) => a.order - b.order);
-
-      // ✅ 4. Remove cells for this row
-      const updatedCells = board.cells.filter((c) => c.rowId !== diff.rowId);
-
-      // ✅ 5. Move tiles from removed row to pool (set boardId=null, position=null)
-      const tilesInRow = board.cells
-        .filter((c) => c.rowId === diff.rowId && c.tile !== null)
-        .map((c) => c.tile!.id);
-
-      for (const tileId of tilesInRow) {
-        const tile = this.getTile(tileId);
-        if (tile) {
-          this.updateTile({ ...tile, boardId: null, position: null });
-        }
-      }
-
-      return {
-        ...board,
-        rows: updatedRows,
-        cells: updatedCells,
-      };
-    }
-
-    return board;
-  }
-
-  /**
    * Get current Imprint for a board
    * Computes pool by filtering tiles not on this board
    */
@@ -407,163 +301,6 @@ export class BoardStore {
     };
   }
 
-  /**
-   * Update tile object when diff is applied
-   * CRITICAL FIX: This was missing - tile objects weren't being updated
-   */
-  private updateTileFromDiff(imprintId: string, diff: TileDiff): void {
-    const tile = this.store.tiles.get(diff.tileId);
-    if (!tile) {
-      console.warn(`Tile ${diff.tileId} not found`);
-      return;
-    }
-
-    // Handle delete operation (after = null)
-    if (diff.after === null) {
-      this.store.tiles.set(diff.tileId, {
-        ...tile,
-        boardId: null,
-        position: null,
-      });
-      return;
-    }
-
-    // Handle insert or update operation
-    const updatedTile: Tile = {
-      ...tile,
-      boardId: imprintId,
-      ...(diff.after as any),
-    };
-
-    this.store.tiles.set(diff.tileId, updatedTile);
-  }
-
-  /**
-   * Apply a diff to the board with version checking and history tracking
-   * This is the core method for the diff-based architecture
-   * Supports both TileDiff and RowDiff operations
-   */
-  applyDiff(
-    boardId: string,
-    expectedVersion: number,
-    diff: Diff,
-  ): DiffMutationResponse {
-    const current = this.store.boards.get(boardId);
-    if (!current) {
-      throw new Error(`Board ${boardId} not found`);
-    }
-
-    console.log(`[applyDiff] Board ${boardId} - Current version: ${current.board.version}, Expected: ${expectedVersion}`);
-
-    // Version conflict check (optimistic concurrency control)
-    if (current.board.version !== expectedVersion) {
-      return {
-        ok: false,
-        latestVersion: current.board.version,
-        latestImprint: this.getImprint(boardId),
-        latestHistory: current.history,
-      };
-    }
-
-    // Apply the diff to the board
-    const newBoard = this.applyDiffToBoard(current.board, diff);
-    console.log(`[applyDiff] After applyDiffToBoard - New version: ${newBoard.version}`);
-
-    // CRITICAL FIX: Update the tile object itself (only for TileDiff)
-    if ('tileId' in diff) {
-      this.updateTileFromDiff(boardId, diff as TileDiff);
-    }
-
-    let newHistory = [...current.history, diff];
-
-    // Enforce 50-operation limit
-    if (newHistory.length > 50) {
-      newHistory = newHistory.slice(newHistory.length - 50);
-    }
-
-    // Save updated board with new history
-    this.store.boards.set(boardId, { board: newBoard, history: newHistory });
-
-    return {
-      ok: true,
-      latestVersion: newBoard.version,
-      latestImprint: this.getImprint(boardId),
-    };
-  }
-
-  /**
-   * Apply a diff to board state (mirrors client-side logic)
-   * Handles both tile and row operations
-   */
-  private applyDiffToBoard(board: Board, diff: Diff): Board {
-    console.log(`[applyDiffToBoard] Input board version: ${board.version}`);
-    const newBoard = { ...board, version: board.version + 1, updatedAt: new Date().toISOString() };
-    console.log(`[applyDiffToBoard] Output board version: ${newBoard.version}`);
-
-    // Check if this is a RowDiff by looking at operationType
-    if (
-      diff.operationType === 'INSERT_ROW' ||
-      diff.operationType === 'REMOVE_ROW'
-    ) {
-      return this.applyRowDiff(newBoard, diff as RowDiff);
-    }
-
-    // Handle TileDiff operations
-    const tileDiff = diff as TileDiff;
-
-    // Handle delete operation (after = null)
-    if (tileDiff.after === null) {
-      return this.clearCellsForTile(newBoard, tileDiff.tileId);
-    }
-
-    // Handle insert operation (before = null)
-    if (tileDiff.before === null) {
-      const tile: Tile = {
-        id: tileDiff.tileId,
-        ...(tileDiff.after as any),
-      };
-
-      // Validate that target row exists
-      if (tile.position) {
-        const targetRow = newBoard.rows.find((r) => r.id === tile.position!.rowId);
-        if (!targetRow) {
-          console.warn(`Cannot place tile ${tileDiff.tileId}: row ${tile.position.rowId} not found`);
-          return board;
-        }
-      }
-
-      return this.updateCellsAfterPlacement(newBoard, tile);
-    }
-
-    // Handle update operation (resize or move)
-    // First clear old position
-    let updated = this.clearCellsForTile(newBoard, tileDiff.tileId);
-
-    // Get the tile and merge with after state
-    const currentTile = this.getTile(tileDiff.tileId);
-    if (!currentTile) {
-      console.warn(`Tile ${tileDiff.tileId} not found`);
-      return board;
-    }
-
-    const updatedTile: Tile = {
-      ...currentTile,
-      ...(tileDiff.after as any),
-    };
-
-    // Validate that target row exists
-    if (updatedTile.position) {
-      const targetRow = updated.rows.find((r) => r.id === updatedTile.position!.rowId);
-      if (!targetRow) {
-        console.warn(`Cannot update tile ${tileDiff.tileId}: row ${updatedTile.position.rowId} not found`);
-        return board;
-      }
-    }
-
-    // Place at new position
-    return this.updateCellsAfterPlacement(updated, updatedTile);
-  }
-
   // ============================================================================
   // NEW BATCH OPERATION HANDLERS (Phase 3)
   // ============================================================================
@@ -578,13 +315,13 @@ export class BoardStore {
    *
    * @param boardId - ID of the board
    * @param version - Expected version for OCC
-   * @param areaDiff - Batch area diff with changes and meta
+   * @param areaChange - Batch area change with changes and meta
    * @returns ApplyBoardChangesResponse with data and problems
    */
   applyAreaChangesBatch(
     boardId: string,
     version: number,
-    areaDiff: AreaDiff,
+    areaChange: AreaChange,
   ): ApplyBoardChangesResponse {
     const current = this.store.boards.get(boardId);
     if (!current) {
@@ -613,13 +350,13 @@ export class BoardStore {
     }
 
     // Phase 1: Validate ALL changes
-    for (const change of areaDiff.diff) {
-      if (!this.canApplyAreaChange(current.board, change)) {
+    for (const changeItem of areaChange.diff) {
+      if (!this.canApplyAreaChange(current.board, changeItem)) {
         return {
           data: this.getImprint(boardId)!,
           problems: [
             {
-              message: `Cannot apply area change for tile ${change.tileId}`,
+              message: `Cannot apply area change for tile ${changeItem.tileId}`,
               latestImprint: this.getImprint(boardId)!,
             },
           ],
@@ -629,8 +366,8 @@ export class BoardStore {
 
     // Phase 2: Apply ALL changes
     let updatedBoard = current.board;
-    for (const change of areaDiff.diff) {
-      updatedBoard = this.applyAreaChange(updatedBoard, change);
+    for (const changeItem of areaChange.diff) {
+      updatedBoard = this.applyAreaChange(updatedBoard, changeItem);
     }
 
     // Increment version
@@ -642,7 +379,7 @@ export class BoardStore {
 
     // Update history only if source is USER
     let newHistory = current.history;
-    if (areaDiff.meta.source === DiffSource.USER) {
+    if (areaChange.meta.source === DiffSource.USER) {
       // Convert AreaDiff to history format (for now, keep as-is)
       // In full implementation, we'd convert to proper history format
       newHistory = [...current.history];
@@ -664,33 +401,33 @@ export class BoardStore {
   /**
    * Validate if an area change can be applied
    */
-  private canApplyAreaChange(board: Board, change: AreaChange): boolean {
-    const tile = this.getTile(change.tileId);
+  private canApplyAreaChange(board: Board, changeItem: AreaChangeItem): boolean {
+    const tile = this.getTile(changeItem.tileId);
     if (!tile) {
-      console.warn(`[canApplyAreaChange] Tile ${change.tileId} not found`);
+      console.warn(`[canApplyAreaChange] Tile ${changeItem.tileId} not found`);
       return false;
     }
 
     // PLACE operation: before=null, after=present
-    if (change.before === null && change.after !== null) {
-      const { width, height } = sizeToWidthHeight(change.after.size);
-      return this.canPlaceTile(board, change.after.position, { width, height });
+    if (changeItem.before === null && changeItem.after !== null) {
+      const { width, height } = sizeToWidthHeight(changeItem.after.size);
+      return this.canPlaceTile(board, changeItem.after.position, { width, height });
     }
 
     // REMOVE operation: before=present, after=null
-    if (change.before !== null && change.after === null) {
+    if (changeItem.before !== null && changeItem.after === null) {
       // Always can remove (idempotent)
       return true;
     }
 
     // UPDATE operation: before=present, after=present (resize or move)
-    if (change.before !== null && change.after !== null) {
-      const { width, height } = sizeToWidthHeight(change.after.size);
+    if (changeItem.before !== null && changeItem.after !== null) {
+      const { width, height } = sizeToWidthHeight(changeItem.after.size);
       return this.canPlaceTile(
         board,
-        change.after.position,
+        changeItem.after.position,
         { width, height },
-        change.tileId, // exclude self
+        changeItem.tileId, // exclude self
       );
     }
 
@@ -700,21 +437,20 @@ export class BoardStore {
   /**
    * Apply a single area change to board
    */
-  private applyAreaChange(board: Board, change: AreaChange): Board {
-    const tile = this.getTile(change.tileId);
+  private applyAreaChange(board: Board, changeItem: AreaChangeItem): Board {
+    const tile = this.getTile(changeItem.tileId);
     if (!tile) {
-      console.warn(`[applyAreaChange] Tile ${change.tileId} not found`);
+      console.warn(`[applyAreaChange] Tile ${changeItem.tileId} not found`);
       return board;
     }
 
     // PLACE operation: before=null, after=present
-    if (change.before === null && change.after !== null) {
-      const { width, height } = sizeToWidthHeight(change.after.size);
+    if (changeItem.before === null && changeItem.after !== null) {
       const updatedTile: Tile = {
         ...tile,
         boardId: board.id,
-        position: change.after.position,
-        size: { width, height },
+        position: changeItem.after.position,
+        size: changeItem.after.size,  // Keep as TileAreaSize enum
       };
 
       // Update tile in store
@@ -725,7 +461,7 @@ export class BoardStore {
     }
 
     // REMOVE operation: before=present, after=null
-    if (change.before !== null && change.after === null) {
+    if (changeItem.before !== null && changeItem.after === null) {
       // Update tile in store (move to pool)
       const updatedTile: Tile = {
         ...tile,
@@ -739,16 +475,15 @@ export class BoardStore {
     }
 
     // UPDATE operation: before=present, after=present (resize or move)
-    if (change.before !== null && change.after !== null) {
+    if (changeItem.before !== null && changeItem.after !== null) {
       // Clear old cells
       let updated = this.clearCellsForTile(board, tile.id);
 
-      // Update tile
-      const { width, height } = sizeToWidthHeight(change.after.size);
+      // Update tile - keep size as TileAreaSize enum
       const updatedTile: Tile = {
         ...tile,
-        position: change.after.position,
-        size: { width, height },
+        position: changeItem.after.position,
+        size: changeItem.after.size,  // Keep as TileAreaSize enum
       };
       this.store.tiles.set(tile.id, updatedTile);
 
@@ -767,13 +502,13 @@ export class BoardStore {
    *
    * @param boardId - ID of the board
    * @param version - Expected version for OCC
-   * @param rowDiff - Batch row diff with changes and meta
+   * @param rowChange - Batch row change with changes and meta
    * @returns ApplyBoardChangesResponse with data and problems
    */
   applyRowChangesBatch(
     boardId: string,
     version: number,
-    rowDiff: RowDiffBatch,
+    rowChange: RowChange,
   ): ApplyBoardChangesResponse {
     const current = this.store.boards.get(boardId);
     if (!current) {
@@ -806,8 +541,8 @@ export class BoardStore {
 
     // Phase 2: Apply ALL changes
     let updatedBoard = current.board;
-    for (const change of rowDiff.diff) {
-      updatedBoard = this.applyRowChange(updatedBoard, change);
+    for (const changeItem of rowChange.diff) {
+      updatedBoard = this.applyRowChange(updatedBoard, changeItem);
     }
 
     // Increment version
@@ -819,7 +554,7 @@ export class BoardStore {
 
     // Update history only if source is USER
     let newHistory = current.history;
-    if (rowDiff.meta.source === DiffSource.USER) {
+    if (rowChange.meta.source === DiffSource.USER) {
       newHistory = [...current.history];
       if (newHistory.length > 50) {
         newHistory = newHistory.slice(newHistory.length - 50);
@@ -837,20 +572,20 @@ export class BoardStore {
 
   /**
    * Apply a single row change to board
-   * Uses same logic as applyRowDiff but with RowChange type
+   * Uses same logic as applyRowDiff but with RowChangeItem type
    */
-  private applyRowChange(board: Board, change: RowChange): Board {
+  private applyRowChange(board: Board, changeItem: RowChangeItem): Board {
     // INSERT operation: before=null, after=present
-    if (change.before === null && change.after !== null) {
+    if (changeItem.before === null && changeItem.after !== null) {
       // Idempotency check
-      const rowExists = board.rows.some((r) => r.id === change.rowId);
+      const rowExists = board.rows.some((r) => r.id === changeItem.rowId);
       if (rowExists) {
         return board;
       }
 
       const newRow: Row = {
-        id: change.rowId,
-        order: change.after.order,
+        id: changeItem.rowId,
+        order: changeItem.after.order,
         createdAt: new Date().toISOString(),
       };
 
@@ -867,10 +602,10 @@ export class BoardStore {
 
       // Create 4 empty cells
       const newCells: Cell[] = [
-        { x: 0, rowId: change.rowId, tile: null },
-        { x: 1, rowId: change.rowId, tile: null },
-        { x: 2, rowId: change.rowId, tile: null },
-        { x: 3, rowId: change.rowId, tile: null },
+        { x: 0, rowId: changeItem.rowId, tile: null },
+        { x: 1, rowId: changeItem.rowId, tile: null },
+        { x: 2, rowId: changeItem.rowId, tile: null },
+        { x: 3, rowId: changeItem.rowId, tile: null },
       ];
 
       return {
@@ -881,19 +616,19 @@ export class BoardStore {
     }
 
     // REMOVE operation: before=present, after=null
-    if (change.before !== null && change.after === null) {
+    if (changeItem.before !== null && changeItem.after === null) {
       // Idempotency check
-      const rowExists = board.rows.some((r) => r.id === change.rowId);
+      const rowExists = board.rows.some((r) => r.id === changeItem.rowId);
       if (!rowExists) {
         return board;
       }
 
-      const removedRow = board.rows.find((r) => r.id === change.rowId)!;
+      const removedRow = board.rows.find((r) => r.id === changeItem.rowId)!;
       const removedOrder = removedRow.order;
 
       // Remove row and recalculate order
       const updatedRows = board.rows
-        .filter((r) => r.id !== change.rowId)
+        .filter((r) => r.id !== changeItem.rowId)
         .map((row) => {
           if (row.order > removedOrder) {
             return { ...row, order: row.order - 1 };
@@ -902,11 +637,11 @@ export class BoardStore {
         })
         .sort((a, b) => a.order - b.order);
 
-      const updatedCells = board.cells.filter((c) => c.rowId !== change.rowId);
+      const updatedCells = board.cells.filter((c) => c.rowId !== changeItem.rowId);
 
       // Move tiles to pool
       const tilesInRow = board.cells
-        .filter((c) => c.rowId === change.rowId && c.tile !== null)
+        .filter((c) => c.rowId === changeItem.rowId && c.tile !== null)
         .map((c) => c.tile!.id);
 
       for (const tileId of tilesInRow) {
@@ -934,13 +669,13 @@ export class BoardStore {
    *
    * @param boardId - ID of the board
    * @param version - Expected version for OCC
-   * @param sectionDiff - Batch section diff with changes and meta
+   * @param sectionChange - Batch section change with changes and meta
    * @returns ApplyBoardChangesResponse with data and problems
    */
   applySectionChangesBatch(
     boardId: string,
     version: number,
-    sectionDiff: SectionDiff,
+    sectionChange: SectionChange,
   ): ApplyBoardChangesResponse {
     const current = this.store.boards.get(boardId);
     if (!current) {

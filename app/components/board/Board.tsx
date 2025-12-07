@@ -57,8 +57,8 @@ export function Board({
 		// For each row, get its cells sorted by x
 		return sortedRows.map((row) => {
 			const cellsInRow = board.cells
-				.filter((cell) => cell.rowId === row.id)
-				.sort((a, b) => a.x - b.x)
+				.filter((cell) => cell.position.rowId === row.id)
+				.sort((a, b) => a.position.x - b.position.x)
 
 			return {
 				row,
@@ -162,7 +162,7 @@ export function Board({
 							>
 								{cells.map((cell) => (
 									<BoardCell
-										key={`cell-${cell.x}-${cell.rowId}`}
+										key={`cell-${cell.position.x}-${cell.position.rowId}`}
 										cell={cell}
 										isRowHovered={hoveredRemoveRowId === row.id}
 										onDrop={(_x, _y) => {

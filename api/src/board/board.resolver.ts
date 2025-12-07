@@ -1,183 +1,93 @@
-import { Resolver, Query, Mutation, Args } from "@nestjs/graphql";
+import { Resolver, Query, Mutation, Args, ResolveField, Parent } from "@nestjs/graphql";
 import { BoardStore } from "./board.store";
-import { BoardOperationResult, DiffMutationResponse, TileDiff, RowDiff, Diff, Imprint } from "./board.types";
+import {
+  Imprint,
+  AreaChange,
+  RowChange,
+  SectionChange,
+  ApplyBoardChangesResponse,
+  Cell,
+  Tile,
+} from "./board.types";
 
 @Resolver("Board")
 export class BoardResolver {
   constructor(private readonly boardStore: BoardStore) {}
 
   @Query("imprint")
-  getImprint(@Args("id") id: string): Imprint {
+  imprint(@Args("id") id: string): Imprint {
     return this.boardStore.getImprint(id);
   }
 
-  @Mutation("placeTile")
-  placeTile(@Args("input") input: any): BoardOperationResult {
-    const { boardId, tileId, position, expectedVersion } = input;
-    const userId = "system"; // Could extract from context
+  /**
+   * Apply area changes (PLACE_TILE | RESIZE_TILE | REMOVE_TILE | SWAP_TILE)
+   * Uses batch format with transaction semantics
+   */
+  @Mutation("applyAreaChanges")
+  applyAreaChanges(@Args("input") input: any): ApplyBoardChangesResponse {
+    const { imprintId, version, diff } = input;
 
-    let board = this.boardStore.getBoard(boardId);
-    const tile = this.boardStore.getTile(tileId);
+    // biome-ignore lint/suspicious/noConsole: Debug logging
+    console.log(`[applyAreaChanges] Imprint ${imprintId} - Version: ${version}, Operation: ${diff.meta.operationType}`);
 
-    if (!board) throw new Error(`Board ${boardId} not found`);
-    if (!tile) throw new Error(`Tile ${tileId} not found`);
+    return this.boardStore.applyAreaChangesBatch(imprintId, version, diff);
+  }
 
-    // Check version for conflict
-    if (board.version !== expectedVersion) {
-      return {
-        success: false,
-        board,
-        conflict: {
-          expectedVersion,
-          actualVersion: board.version,
-          conflictingOperation: "placeTile",
-          updatedBy: board.updatedBy,
-        },
-        appliedVersion: board.version,
-      };
-    }
+  /**
+   * Apply row changes (INSERT_ROW | REMOVE_ROW)
+   * Uses batch format with transaction semantics
+   */
+  @Mutation("applyRowChanges")
+  applyRowChanges(@Args("input") input: any): ApplyBoardChangesResponse {
+    const { imprintId, version, diff } = input;
 
-    if (tile.boardId !== null && tile.boardId !== boardId) {
-      throw new Error(`Tile ${tileId} is already placed on another board`);
-    }
+    // biome-ignore lint/suspicious/noConsole: Debug logging
+    console.log(`[applyRowChanges] Imprint ${imprintId} - Version: ${version}, Operation: ${diff.meta.operationType}`);
 
-    // Validate that target row exists
-    const targetRow = board.rows.find(r => r.id === position.rowId);
-    if (!targetRow) {
-      throw new Error(`Row ${position.rowId} not found`);
-    }
+    return this.boardStore.applyRowChangesBatch(imprintId, version, diff);
+  }
 
-    // Check if position is valid
-    if (!this.boardStore.canPlaceTile(board, position, tile.size)) {
-      throw new Error(
-        `Cannot place tile at position (${position.x}, ${position.rowId})`,
-      );
-    }
+  /**
+   * Apply section changes (INSERT_SECTION | REMOVE_SECTION)
+   * Uses batch format with transaction semantics
+   */
+  @Mutation("applySectionChanges")
+  applySectionChanges(@Args("input") input: any): ApplyBoardChangesResponse {
+    const { imprintId, version, diff } = input;
 
-    // Update tile
-    const updatedTile = { ...tile, boardId, position };
-    this.boardStore.updateTile(updatedTile);
+    // biome-ignore lint/suspicious/noConsole: Debug logging
+    console.log(`[applySectionChanges] Imprint ${imprintId} - Version: ${version}, Operation: ${diff.meta.operationType}`);
 
-    // Update board cells
-    board = this.boardStore.updateCellsAfterPlacement(board, updatedTile);
-    board.updatedBy = userId;
-    board = this.boardStore.updateBoard(board);
+    return this.boardStore.applySectionChangesBatch(imprintId, version, diff);
+  }
+}
 
+/**
+ * Field resolvers for Cell type
+ * Transforms flat Cell structure {x, rowId, tile} to nested {position: {x, rowId}, tile}
+ */
+@Resolver("Cell")
+export class CellResolver {
+  @ResolveField("position")
+  position(@Parent() cell: Cell) {
     return {
-      success: true,
-      board,
-      appliedVersion: board.version,
+      x: cell.x,
+      rowId: cell.rowId,
     };
   }
+}
 
-  @Mutation("resizeTile")
-  resizeTile(@Args("input") input: any): BoardOperationResult {
-    const { boardId, tileId, newSize, expectedVersion } = input;
-    const userId = "system";
-
-    let board = this.boardStore.getBoard(boardId);
-    const tile = this.boardStore.getTile(tileId);
-
-    if (!board) throw new Error(`Board ${boardId} not found`);
-    if (!tile) throw new Error(`Tile ${tileId} not found`);
-
-    // Check version for conflict
-    if (board.version !== expectedVersion) {
-      return {
-        success: false,
-        board,
-        conflict: {
-          expectedVersion,
-          actualVersion: board.version,
-          conflictingOperation: "resizeTile",
-          updatedBy: board.updatedBy,
-        },
-        appliedVersion: board.version,
-      };
-    }
-
-    if (tile.boardId !== boardId) {
-      throw new Error(`Tile ${tileId} is not on board ${boardId}`);
-    }
-
-    if (!tile.position) {
-      throw new Error(`Tile ${tileId} does not have a position`);
-    }
-
-    // Validate size
-    if (
-      newSize.width < 1 ||
-      newSize.width > 3 ||
-      newSize.height < 1 ||
-      newSize.height > 3
-    ) {
-      throw new Error("Tile size must be between 1x1 and 3x3");
-    }
-
-    // Validate that target row exists and there are enough rows below
-    const targetRow = board.rows.find(r => r.id === tile.position!.rowId);
-    if (!targetRow) {
-      throw new Error(`Row ${tile.position!.rowId} not found`);
-    }
-
-    const sortedRows = [...board.rows].sort((a, b) => a.order - b.order);
-    const startRowIndex = sortedRows.findIndex(r => r.id === targetRow.id);
-    if (startRowIndex + newSize.height > sortedRows.length) {
-      throw new Error(`Not enough rows below to resize tile to height ${newSize.height}`);
-    }
-
-    // Clear old cells
-    board = this.boardStore.clearCellsForTile(board, tileId);
-
-    // Check if new size fits
-    if (!this.boardStore.canPlaceTile(board, tile.position, newSize, tileId)) {
-      board = this.boardStore.updateCellsAfterPlacement(board, tile);
-      throw new Error(
-        `Cannot resize tile to ${newSize.width}x${newSize.height} at current position`,
-      );
-    }
-
-    // Update tile size
-    const updatedTile = {
-      ...tile,
-      size: {
-        width: newSize.width,
-        height: newSize.height,
-      },
-    };
-    this.boardStore.updateTile(updatedTile);
-
-    // Update board cells
-    board = this.boardStore.updateCellsAfterPlacement(board, updatedTile);
-    board.version += 1;
-    board.updatedBy = userId;
-    board = this.boardStore.updateBoard(board);
-
-    return {
-      success: true,
-      board,
-      appliedVersion: board.version,
-    };
+/**
+ * Field resolvers for Tile type
+ * Tiles now store size as TileAreaSize enum directly, so no conversion needed
+ */
+@Resolver("Tile")
+export class TileResolver {
+  @ResolveField("position")
+  position(@Parent() tile: Tile) {
+    // Tile already has position field, just return it
+    return tile.position;
   }
 
-  @Mutation("swapTiles")
-  swapTiles(@Args("input") input: any): BoardOperationResult {
-    throw new Error("swapTiles not implemented yet");
-  }
-
-  @Mutation("applyDiff")
-  applyDiff(@Args("input") input: any): DiffMutationResponse {
-    const { imprintId, version, tileDiff, rowDiff } = input;
-
-    // Determine which diff type was provided
-    const diff: Diff = tileDiff || rowDiff;
-
-    if ('tileId' in diff) {
-      console.log(`Applying diff: ${diff.operationType} on tile ${(diff as TileDiff).tileId}`);
-    } else {
-      console.log(`Applying diff: ${diff.operationType} on row ${(diff as RowDiff).rowId}`);
-    }
-
-    return this.boardStore.applyDiff(imprintId, version, diff);
-  }
+  // Size field resolver removed - tiles now use TileAreaSize enum directly
 }

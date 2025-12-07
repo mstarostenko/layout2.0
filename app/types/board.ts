@@ -2,6 +2,8 @@
  * Core domain types for the Board system
  */
 
+import type { TileAreaSize } from "./diff"
+
 /**
  * Valid tile sizes
  * Format: WIDTHxHEIGHT where both dimensions can be 1, 2, or 3
@@ -41,8 +43,10 @@ export interface Dimensions {
  * Each cell references a row by its stable ID
  */
 export interface Cell {
-	x: number // 0-3
-	rowId: string // References Row.id
+	position: {
+		x: number // 0-3
+		rowId: string // References Row.id
+	}
 	tile: Tile | null // null means empty cell
 }
 
@@ -53,7 +57,7 @@ export interface Tile {
 	id: string
 	boardId: string | null // null if in TileExplorer, boardId if placed
 	position: Position | null // null if in TileExplorer
-	size: Dimensions
+	size: TileAreaSize // TileAreaSize enum (e.g., "w1h1", "w2h3")
 	// Additional metadata can be added here as needed
 }
 

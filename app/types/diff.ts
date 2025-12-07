@@ -171,7 +171,7 @@ export interface AreaState {
 	size: TileAreaSize
 }
 
-export interface AreaChange {
+export interface AreaChangeItem {
 	tileId: string
 	before: AreaState | null // null for PLACE operation
 	after: AreaState | null // null for REMOVE operation
@@ -182,8 +182,8 @@ export interface AreaMeta {
 	source: DiffSource
 }
 
-export interface AreaDiff {
-	diff: AreaChange[]
+export interface AreaChange {
+	diff: AreaChangeItem[]
 	meta: AreaMeta
 }
 
@@ -195,7 +195,7 @@ export interface RowState {
 	order: number
 }
 
-export interface RowChange {
+export interface RowChangeItem {
 	rowId: string
 	before: RowState | null // null for INSERT operation
 	after: RowState | null // null for REMOVE operation
@@ -206,8 +206,8 @@ export interface RowMeta {
 	source: DiffSource
 }
 
-export interface RowDiffBatch {
-	diff: RowChange[]
+export interface RowChange {
+	diff: RowChangeItem[]
 	meta: RowMeta
 }
 
@@ -221,7 +221,7 @@ export interface SectionState {
 	media?: string
 }
 
-export interface SectionChange {
+export interface SectionChangeItem {
 	sectionId: string
 	before: SectionState | null // null for INSERT operation
 	after: SectionState | null // null for REMOVE operation
@@ -232,8 +232,8 @@ export interface SectionMeta {
 	source: DiffSource
 }
 
-export interface SectionDiff {
-	diff: SectionChange[]
+export interface SectionChange {
+	diff: SectionChangeItem[]
 	meta: SectionMeta
 }
 
@@ -261,19 +261,19 @@ export interface ApplyBoardChangesResponse {
 
 export interface AreaChangeHistory {
 	__typename: "AreaChange"
-	diff: AreaChange[]
+	diff: AreaChangeItem[]
 	meta: AreaMeta
 }
 
 export interface RowChangeHistory {
 	__typename: "RowChange"
-	diff: RowChange[]
+	diff: RowChangeItem[]
 	meta: RowMeta
 }
 
 export interface SectionChangeHistory {
 	__typename: "SectionChange"
-	diff: SectionChange[]
+	diff: SectionChangeItem[]
 	meta: SectionMeta
 }
 
@@ -283,7 +283,7 @@ export type BoardChange = AreaChangeHistory | RowChangeHistory | SectionChangeHi
 // Helper type guards
 // ============================================================================
 
-export function isAreaDiff(diff: unknown): diff is AreaDiff {
+export function isAreaChange(diff: unknown): diff is AreaChange {
 	return (
 		typeof diff === "object" &&
 		diff !== null &&
@@ -297,7 +297,7 @@ export function isAreaDiff(diff: unknown): diff is AreaDiff {
 	)
 }
 
-export function isRowDiffBatch(diff: unknown): diff is RowDiffBatch {
+export function isRowChange(diff: unknown): diff is RowChange {
 	return (
 		typeof diff === "object" &&
 		diff !== null &&
@@ -309,7 +309,7 @@ export function isRowDiffBatch(diff: unknown): diff is RowDiffBatch {
 	)
 }
 
-export function isSectionDiff(diff: unknown): diff is SectionDiff {
+export function isSectionChange(diff: unknown): diff is SectionChange {
 	return (
 		typeof diff === "object" &&
 		diff !== null &&

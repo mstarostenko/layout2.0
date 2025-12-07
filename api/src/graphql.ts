@@ -26,67 +26,22 @@ export enum DiffSource {
     REDO = "REDO"
 }
 
-export class PositionInput {
-    x: number;
-    rowId: string;
-}
-
-export class DimensionsInput {
-    width: number;
-    height: number;
-}
-
-export class PlaceTileInput {
-    boardId: string;
-    tileId: string;
-    position: PositionInput;
-    expectedVersion: number;
-}
-
-export class ResizeTileInput {
-    boardId: string;
-    tileId: string;
-    newSize: DimensionsInput;
-    expectedVersion: number;
-}
-
-export class SwapTilesInput {
-    boardId: string;
-    sourceTileId: string;
-    targetTileId: string;
-    maintainSizes: boolean;
-    expectedVersion: number;
-}
-
-export class TileDiffDataInput {
-    boardId?: Nullable<string>;
-    position?: Nullable<PositionInput>;
-    size?: Nullable<DimensionsInput>;
-}
-
-export class TileDiffInput {
-    tileId: string;
-    before?: Nullable<TileDiffDataInput>;
-    after?: Nullable<TileDiffDataInput>;
-    operationType: string;
-}
-
-export class RowDiffDataInput {
-    order: number;
-}
-
-export class RowDiffInput {
-    rowId: string;
-    before?: Nullable<RowDiffDataInput>;
-    after?: Nullable<RowDiffDataInput>;
-    operationType: string;
-}
-
-export class ApplyDiffInput {
+export class ApplySectionChangesInput {
     imprintId: string;
     version: number;
-    tileDiff?: Nullable<TileDiffInput>;
-    rowDiff?: Nullable<RowDiffInput>;
+    diff: SectionChangeInput;
+}
+
+export class ApplyRowChangesInput {
+    imprintId: string;
+    version: number;
+    diff: RowChangeInput;
+}
+
+export class ApplyAreaChangesInput {
+    imprintId: string;
+    version: number;
+    diff: AreaChangeInput;
 }
 
 export class CellPositionInput {
@@ -99,7 +54,7 @@ export class AreaStateInput {
     size: TileAreaSize;
 }
 
-export class AreaChangeInput {
+export class AreaChangeItemInput {
     tileId: string;
     before?: Nullable<AreaStateInput>;
     after?: Nullable<AreaStateInput>;
@@ -110,8 +65,8 @@ export class AreaMetaInput {
     source: DiffSource;
 }
 
-export class AreaDiffInput {
-    diff: AreaChangeInput[];
+export class AreaChangeInput {
+    diff: AreaChangeItemInput[];
     meta: AreaMetaInput;
 }
 
@@ -119,7 +74,7 @@ export class RowStateInput {
     order: number;
 }
 
-export class RowChangeInput {
+export class RowChangeItemInput {
     rowId: string;
     before?: Nullable<RowStateInput>;
     after?: Nullable<RowStateInput>;
@@ -130,8 +85,8 @@ export class RowMetaInput {
     source: DiffSource;
 }
 
-export class RowDiffBatchInput {
-    diff: RowChangeInput[];
+export class RowChangeInput {
+    diff: RowChangeItemInput[];
     meta: RowMetaInput;
 }
 
@@ -141,7 +96,7 @@ export class SectionStateInput {
     media?: Nullable<string>;
 }
 
-export class SectionChangeInput {
+export class SectionChangeItemInput {
     sectionId: string;
     before?: Nullable<SectionStateInput>;
     after?: Nullable<SectionStateInput>;
@@ -152,8 +107,8 @@ export class SectionMetaInput {
     source: DiffSource;
 }
 
-export class SectionDiffInput {
-    diff: SectionChangeInput[];
+export class SectionChangeInput {
+    diff: SectionChangeItemInput[];
     meta: SectionMetaInput;
 }
 
@@ -187,32 +142,22 @@ export class Row {
     createdAt: string;
 }
 
-export class Position {
-    x: number;
-    rowId: string;
-}
-
-export class Dimensions {
-    width: number;
-    height: number;
-}
-
 export class Cell {
-    x: number;
-    rowId: string;
+    position: CellPosition;
     tile?: Nullable<Tile>;
 }
 
 export class Tile {
     id: string;
     boardId?: Nullable<string>;
-    position?: Nullable<Position>;
-    size: Dimensions;
+    position?: Nullable<CellPosition>;
+    size: TileAreaSize;
 }
 
 export class Board {
     id: string;
     version: number;
+    history: BoardChange[];
     width: number;
     rows: Row[];
     cells: Cell[];
@@ -220,55 +165,10 @@ export class Board {
     updatedBy: string;
 }
 
-export class ConflictInfo {
-    expectedVersion: number;
-    actualVersion: number;
-    conflictingOperation: string;
-    updatedBy: string;
-}
-
-export class BoardOperationResult {
-    success: boolean;
-    board: Board;
-    conflict?: Nullable<ConflictInfo>;
-    appliedVersion: number;
-}
-
-export class TileDiffData {
-    boardId?: Nullable<string>;
-    position?: Nullable<Position>;
-    size?: Nullable<Dimensions>;
-}
-
-export class TileDiff {
-    tileId: string;
-    before?: Nullable<TileDiffData>;
-    after?: Nullable<TileDiffData>;
-    operationType: string;
-}
-
-export class RowDiffData {
-    order: number;
-}
-
-export class RowDiff {
-    rowId: string;
-    before?: Nullable<RowDiffData>;
-    after?: Nullable<RowDiffData>;
-    operationType: string;
-}
-
 export class Imprint {
     id: string;
     board: Board;
     pool: Tile[];
-}
-
-export class DiffMutationResponse {
-    ok: boolean;
-    latestVersion?: Nullable<number>;
-    latestImprint?: Nullable<Imprint>;
-    latestHistory?: Nullable<Diff[]>;
 }
 
 export class CellPosition {
@@ -281,7 +181,7 @@ export class AreaState {
     size: TileAreaSize;
 }
 
-export class AreaChange {
+export class AreaChangeItem {
     tileId: string;
     before?: Nullable<AreaState>;
     after?: Nullable<AreaState>;
@@ -292,8 +192,8 @@ export class AreaMeta {
     source: DiffSource;
 }
 
-export class AreaDiff {
-    diff: AreaChange[];
+export class AreaChange {
+    diff: AreaChangeItem[];
     meta: AreaMeta;
 }
 
@@ -301,7 +201,7 @@ export class RowState {
     order: number;
 }
 
-export class RowChange {
+export class RowChangeItem {
     rowId: string;
     before?: Nullable<RowState>;
     after?: Nullable<RowState>;
@@ -312,8 +212,8 @@ export class RowMeta {
     source: DiffSource;
 }
 
-export class RowDiffBatch {
-    diff: RowChange[];
+export class RowChange {
+    diff: RowChangeItem[];
     meta: RowMeta;
 }
 
@@ -323,7 +223,7 @@ export class SectionState {
     media?: Nullable<string>;
 }
 
-export class SectionChange {
+export class SectionChangeItem {
     sectionId: string;
     before?: Nullable<SectionState>;
     after?: Nullable<SectionState>;
@@ -334,8 +234,8 @@ export class SectionMeta {
     source: DiffSource;
 }
 
-export class SectionDiff {
-    diff: SectionChange[];
+export class SectionChange {
+    diff: SectionChangeItem[];
     meta: SectionMeta;
 }
 
@@ -358,13 +258,11 @@ export abstract class IQuery {
 }
 
 export abstract class IMutation {
-    abstract placeTile(input: PlaceTileInput): BoardOperationResult | Promise<BoardOperationResult>;
+    abstract applySectionChanges(input: ApplySectionChangesInput): ApplyBoardChangesResponse | Promise<ApplyBoardChangesResponse>;
 
-    abstract resizeTile(input: ResizeTileInput): BoardOperationResult | Promise<BoardOperationResult>;
+    abstract applyRowChanges(input: ApplyRowChangesInput): ApplyBoardChangesResponse | Promise<ApplyBoardChangesResponse>;
 
-    abstract swapTiles(input: SwapTilesInput): BoardOperationResult | Promise<BoardOperationResult>;
-
-    abstract applyDiff(input: ApplyDiffInput): DiffMutationResponse | Promise<DiffMutationResponse>;
+    abstract applyAreaChanges(input: ApplyAreaChangesInput): ApplyBoardChangesResponse | Promise<ApplyBoardChangesResponse>;
 
     abstract applyTodoDiff(input: ApplyTodoDiffInput): ApplyTodoDiffResponse | Promise<ApplyTodoDiffResponse>;
 }
@@ -407,5 +305,5 @@ export class ApplyTodoDiffResponse {
     latestHistory?: Nullable<TodoDiff[]>;
 }
 
-export type Diff = TileDiff | RowDiff;
+export type BoardChange = AreaChange | RowChange | SectionChange;
 type Nullable<T> = T | null;

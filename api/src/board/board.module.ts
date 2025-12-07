@@ -1,9 +1,9 @@
 import { Module, OnModuleInit } from '@nestjs/common';
-import { BoardResolver } from './board.resolver';
+import { BoardResolver, CellResolver, TileResolver } from './board.resolver';
 import { BoardStore } from './board.store';
 
 @Module({
-  providers: [BoardResolver, BoardStore],
+  providers: [BoardResolver, CellResolver, TileResolver, BoardStore],
   exports: [BoardStore],
 })
 export class BoardModule implements OnModuleInit {

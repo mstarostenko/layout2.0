@@ -3,6 +3,7 @@
  */
 
 import type { Board, Tile } from "~/types/board"
+import { sizeToWidthHeight } from "~/types/diff"
 
 interface BoardTileProps {
 	tile: Tile
@@ -15,7 +16,8 @@ interface BoardTileProps {
 export function BoardTile({ tile, board, onResize, isResizing, isDragging }: BoardTileProps) {
 	if (!tile.position) return null
 
-	const { width, height } = tile.size
+	// Convert TileAreaSize string to dimensions
+	const { width, height } = sizeToWidthHeight(tile.size)
 
 	// Calculate y-position based on row order
 	const sortedRows = [...board.rows].sort((a, b) => a.order - b.order)

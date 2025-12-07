@@ -21,8 +21,10 @@ export const GET_IMPRINT_QUERY = `
           createdAt
         }
         cells {
-          x
-          rowId
+          position {
+            x
+            rowId
+          }
           tile {
             id
             boardId
@@ -30,10 +32,7 @@ export const GET_IMPRINT_QUERY = `
               x
               rowId
             }
-            size {
-              width
-              height
-            }
+            size
           }
         }
         updatedAt
@@ -46,30 +45,27 @@ export const GET_IMPRINT_QUERY = `
           x
           rowId
         }
-        size {
-          width
-          height
-        }
+        size
       }
     }
   }
 `
 
 /**
- * Mutation to apply a diff to the imprint
- * Handles all board modifications (place, resize, remove, swap)
- * Includes optimistic concurrency control via version number
+ * Mutation to apply section changes (INSERT_SECTION | REMOVE_SECTION)
+ * Uses batch format with transaction semantics
  */
-export const APPLY_DIFF_MUTATION = `
-  mutation ApplyDiff($input: ApplyDiffInput!) {
-    applyDiff(input: $input) {
-      ok
-      latestVersion
-      latestImprint {
+export const APPLY_SECTION_CHANGES_MUTATION = `
+  mutation ApplySectionChanges($input: ApplySectionChangesInput!) {
+    applySectionChanges(input: $input) {
+      data {
         id
         board {
           id
           version
+          history {
+            __typename
+          }
           width
           rows {
             id
@@ -77,8 +73,10 @@ export const APPLY_DIFF_MUTATION = `
             createdAt
           }
           cells {
-            x
-            rowId
+            position {
+              x
+              rowId
+            }
             tile {
               id
               boardId
@@ -86,10 +84,7 @@ export const APPLY_DIFF_MUTATION = `
                 x
                 rowId
               }
-              size {
-                width
-                height
-              }
+              size
             }
           }
           updatedAt
@@ -102,48 +97,143 @@ export const APPLY_DIFF_MUTATION = `
             x
             rowId
           }
-          size {
-            width
-            height
+          size
+        }
+      }
+      problems {
+        message
+        latestImprint {
+          id
+          board {
+            id
+            version
           }
         }
       }
-      latestHistory {
-        ... on TileDiff {
-          tileId
-          before {
-            boardId
+    }
+  }
+`
+
+/**
+ * Mutation to apply row changes (INSERT_ROW | REMOVE_ROW)
+ * Uses batch format with transaction semantics
+ */
+export const APPLY_ROW_CHANGES_MUTATION = `
+  mutation ApplyRowChanges($input: ApplyRowChangesInput!) {
+    applyRowChanges(input: $input) {
+      data {
+        id
+        board {
+          id
+          version
+          history {
+            __typename
+          }
+          width
+          rows {
+            id
+            order
+            createdAt
+          }
+          cells {
             position {
               x
               rowId
             }
-            size {
-              width
-              height
+            tile {
+              id
+              boardId
+              position {
+                x
+                rowId
+              }
+              size
             }
           }
-          after {
-            boardId
-            position {
-              x
-              rowId
-            }
-            size {
-              width
-              height
-            }
-          }
-          operationType
+          updatedAt
+          updatedBy
         }
-        ... on RowDiff {
-          rowId
-          before {
-            order
+        pool {
+          id
+          boardId
+          position {
+            x
+            rowId
           }
-          after {
-            order
+          size
+        }
+      }
+      problems {
+        message
+        latestImprint {
+          id
+          board {
+            id
+            version
           }
-          operationType
+        }
+      }
+    }
+  }
+`
+
+/**
+ * Mutation to apply area changes (PLACE_TILE | RESIZE_TILE | REMOVE_TILE | SWAP_TILE)
+ * Uses batch format with transaction semantics
+ */
+export const APPLY_AREA_CHANGES_MUTATION = `
+  mutation ApplyAreaChanges($input: ApplyAreaChangesInput!) {
+    applyAreaChanges(input: $input) {
+      data {
+        id
+        board {
+          id
+          version
+          history {
+            __typename
+          }
+          width
+          rows {
+            id
+            order
+            createdAt
+          }
+          cells {
+            position {
+              x
+              rowId
+            }
+            tile {
+              id
+              boardId
+              position {
+                x
+                rowId
+              }
+              size
+            }
+          }
+          updatedAt
+          updatedBy
+        }
+        pool {
+          id
+          boardId
+          position {
+            x
+            rowId
+          }
+          size
+        }
+      }
+      problems {
+        message
+        latestImprint {
+          id
+          board {
+            id
+            version
+          }
         }
       }
     }

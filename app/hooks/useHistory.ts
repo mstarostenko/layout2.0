@@ -5,8 +5,8 @@
 
 import { useCallback, useState, useEffect } from "react"
 import type { Board, Tile, Imprint } from "~/types/board"
-import type { AreaDiff, RowDiffBatch } from "~/types/diff"
-import { applyAreaChangesBatch, applyRowChangesBatch, invertAreaDiff, invertRowDiffBatch } from "~/utils/diff"
+import type { AreaChange, RowChange } from "~/types/diff"
+import { applyAreaChangesBatch, applyRowChangesBatch, invertAreaChange, invertRowChange } from "~/utils/diff"
 
 /**
  * Maximum number of operations to keep in history
@@ -14,7 +14,7 @@ import { applyAreaChangesBatch, applyRowChangesBatch, invertAreaDiff, invertRowD
  */
 const MAX_HISTORY_SIZE = 50
 
-type BatchDiff = AreaDiff | RowDiffBatch
+type BatchDiff = AreaChange | RowChange
 
 interface HistoryState {
 	past: BatchDiff[]
@@ -27,36 +27,42 @@ interface UseHistoryOptions {
 	tiles: Tile[]
 }
 
+interface UseHistoryReturn {
+	board: Board
+	history: {
+		past: BatchDiff[]
+		future: BatchDiff[]
+	}
+	canUndo: boolean
+	canRedo: boolean
+	addDiffToHistory: (diff: BatchDiff) => void
+	resetHistory: (board: Board, serverHistory?: BatchDiff[]) => void
+	undo: () => void
+	redo: () => void
+}
+
 /**
- * Hook for managing board history with undo/redo support
- *
- * Maintains three pieces of state:
- * - past: Stack of applied diffs (max 50)
- * - future: Stack of undone diffs (for redo)
- * - present: Current computed board state
- *
- * @param options.initialBoard - Initial board state
- * @param options.tiles - All available tiles (needed to apply diffs)
- * @returns History manager with undo/redo methods
+ * History management hook
+ * Maintains a local history stack for undo/redo operations
  */
-export function useHistory({ initialBoard, tiles }: UseHistoryOptions) {
+export function useHistory({ initialBoard, tiles }: UseHistoryOptions): UseHistoryReturn {
 	const [history, setHistory] = useState<HistoryState>({
 		past: [],
 		future: [],
 		present: initialBoard,
 	})
 
-	// Helper to apply batch diffs
+	// Apply a batch diff to the board
 	const applyBatchDiff = useCallback(
 		(board: Board, diff: BatchDiff): Board => {
 			if (diff.meta.operationType === "PLACE_TILE" ||
 			    diff.meta.operationType === "RESIZE_TILE" ||
 			    diff.meta.operationType === "REMOVE_TILE" ||
 			    diff.meta.operationType === "SWAP_TILE") {
-				return applyAreaChangesBatch(board, diff as AreaDiff, tiles)
+				return applyAreaChangesBatch(board, diff as AreaChange, tiles)
 			}
 			// Row operations
-			return applyRowChangesBatch(board, diff as RowDiffBatch)
+			return applyRowChangesBatch(board, diff as RowChange)
 		},
 		[tiles]
 	)
@@ -67,10 +73,10 @@ export function useHistory({ initialBoard, tiles }: UseHistoryOptions) {
 		    diff.meta.operationType === "RESIZE_TILE" ||
 		    diff.meta.operationType === "REMOVE_TILE" ||
 		    diff.meta.operationType === "SWAP_TILE") {
-			return invertAreaDiff(diff as AreaDiff)
+			return invertAreaChange(diff as AreaChange)
 		}
 		// Row operations
-		return invertRowDiffBatch(diff as RowDiffBatch)
+		return invertRowChange(diff as RowChange)
 	}, [])
 
 	// Update present state when initialBoard changes (e.g., after server sync)
@@ -82,143 +88,87 @@ export function useHistory({ initialBoard, tiles }: UseHistoryOptions) {
 	}, [initialBoard])
 
 	/**
-	 * Add a diff to history and apply it to the present state
-	 * Clears the future stack (standard undo behavior)
-	 * Enforces MAX_HISTORY_SIZE limit by removing oldest diff
+	 * Add a diff to history (for redo stack building)
 	 */
-	const addDiff = useCallback(
-		(diff: BatchDiff) => {
-			setHistory((prev) => {
-				const newBoard = applyBatchDiff(prev.present, diff)
-				let newPast = [...prev.past, diff]
+	const addDiffToHistory = useCallback((diff: BatchDiff) => {
+		setHistory((prev) => {
+			const newPast = [...prev.past, diff].slice(-MAX_HISTORY_SIZE)
+			return {
+				past: newPast,
+				future: [], // Clear future when new operation is added
+				present: prev.present,
+			}
+		})
+	}, [])
 
-				// Enforce history size limit
-				if (newPast.length > MAX_HISTORY_SIZE) {
-					newPast = newPast.slice(newPast.length - MAX_HISTORY_SIZE)
-				}
-
-				return {
-					past: newPast,
-					future: [], // Clear redo stack on new operation
-					present: newBoard,
-				}
-			})
-		},
-		[applyBatchDiff]
-	)
+	/**
+	 * Reset history with server state
+	 * Used after conflicts or when syncing with server
+	 */
+	const resetHistory = useCallback((board: Board, serverHistory?: BatchDiff[]) => {
+		setHistory({
+			past: serverHistory || [],
+			future: [],
+			present: board,
+		})
+	}, [])
 
 	/**
 	 * Undo the last operation
-	 * Pops from past stack, pushes to future stack, applies inverted diff
 	 */
 	const undo = useCallback(() => {
 		setHistory((prev) => {
-			if (prev.past.length === 0) {
-				console.warn("Cannot undo: no operations in history")
-				return prev
-			}
+			if (prev.past.length === 0) return prev
 
-			const lastDiff = prev.past[prev.past.length - 1]
-			const invertedDiff = invertBatchDiff(lastDiff)
-			const newBoard = applyBatchDiff(prev.present, invertedDiff)
+			const previousDiff = prev.past[prev.past.length - 1]
+			const newPast = prev.past.slice(0, -1)
+
+			// Invert the diff to undo
+			const invertedDiff = invertBatchDiff(previousDiff)
+
+			// Apply inverted diff to present
+			const newPresent = applyBatchDiff(prev.present, invertedDiff)
 
 			return {
-				past: prev.past.slice(0, -1),
-				future: [lastDiff, ...prev.future],
-				present: newBoard,
+				past: newPast,
+				future: [previousDiff, ...prev.future],
+				present: newPresent,
 			}
 		})
 	}, [applyBatchDiff, invertBatchDiff])
 
 	/**
 	 * Redo the last undone operation
-	 * Pops from future stack, pushes to past stack, applies diff
 	 */
 	const redo = useCallback(() => {
 		setHistory((prev) => {
-			if (prev.future.length === 0) {
-				console.warn("Cannot redo: no operations to redo")
-				return prev
-			}
+			if (prev.future.length === 0) return prev
 
 			const nextDiff = prev.future[0]
-			const newBoard = applyBatchDiff(prev.present, nextDiff)
-			let newPast = [...prev.past, nextDiff]
+			const newFuture = prev.future.slice(1)
 
-			// Enforce history size limit
-			if (newPast.length > MAX_HISTORY_SIZE) {
-				newPast = newPast.slice(newPast.length - MAX_HISTORY_SIZE)
-			}
+			// Apply the diff
+			const newPresent = applyBatchDiff(prev.present, nextDiff)
 
 			return {
-				past: newPast,
-				future: prev.future.slice(1),
-				present: newBoard,
+				past: [...prev.past, nextDiff],
+				future: newFuture,
+				present: newPresent,
 			}
 		})
 	}, [applyBatchDiff])
 
-	/**
-	 * Reset history to a new state (used on server conflict)
-	 * Replaces entire history with server's history
-	 *
-	 * @param newBoard - New board state from server
-	 * @param newHistory - New history stack from server
-	 */
-	const resetHistory = useCallback((newBoard: Board, newHistory: BatchDiff[]) => {
-		setHistory({
-			past: newHistory,
-			future: [],
-			present: newBoard,
-		})
-	}, [])
-
-	/**
-	 * Update the present board state without modifying history
-	 * Used for syncing version numbers after successful operations
-	 *
-	 * @param newBoard - Updated board state
-	 */
-	const syncBoard = useCallback((newBoard: Board) => {
-		setHistory((prev) => ({
-			...prev,
-			present: newBoard,
-		}))
-	}, [])
-
-	/**
-	 * Add a diff to history WITHOUT applying it to the board
-	 * Used when the server has already applied the diff
-	 *
-	 * @param diff - Diff to add to history
-	 */
-	const addDiffToHistory = useCallback((diff: BatchDiff) => {
-		setHistory((prev) => {
-			let newPast = [...prev.past, diff]
-
-			// Enforce history size limit
-			if (newPast.length > MAX_HISTORY_SIZE) {
-				newPast = newPast.slice(newPast.length - MAX_HISTORY_SIZE)
-			}
-
-			return {
-				...prev,
-				past: newPast,
-				future: [], // Clear redo stack on new operation
-			}
-		})
-	}, [])
-
 	return {
-		history,
 		board: history.present,
+		history: {
+			past: history.past,
+			future: history.future,
+		},
 		canUndo: history.past.length > 0,
 		canRedo: history.future.length > 0,
-		addDiff,
 		addDiffToHistory,
+		resetHistory,
 		undo,
 		redo,
-		resetHistory,
-		syncBoard,
 	}
 }

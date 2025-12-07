@@ -15,29 +15,13 @@ type Row {
 	createdAt: String! # ISO timestamp
 }
 
-"""
-Position on the board grid using stable row IDs
-"""
-type Position {
-	x: Int!
-	rowId: ID! # ID of the row (stable reference)
-}
-
-"""
-Dimensions of a tile (width and height can be 1, 2, or 3)
-"""
-type Dimensions {
-	width: Int!
-	height: Int!
-}
 
 """
 A single cell in the board grid
 References row by stable ID instead of numeric y-coordinate
 """
 type Cell {
-	x: Int!
-	rowId: ID! # References Row.id
+	position: CellPosition!
 	tile: Tile # null means empty cell
 }
 
@@ -47,8 +31,8 @@ A tile that can be placed on the board or exist in TileExplorer
 type Tile {
 	id: ID!
 	boardId: ID # null if in TileExplorer
-	position: Position # null if in TileExplorer
-	size: Dimensions!
+	position: CellPosition # null if in TileExplorer
+	size: TileAreaSize!
 }
 
 """
@@ -58,6 +42,7 @@ Height is computed as rows.length
 type Board {
 	id: ID!
 	version: Int!
+	history: [BoardChange!]! # History of all changes applied to this board
 	width: Int! # Always 4
 	rows: [Row!]! # Array of rows with stable IDs
 	cells: [Cell!]!
@@ -65,63 +50,7 @@ type Board {
 	updatedBy: String! # User ID
 }
 
-"""
-Information about a version conflict
-"""
-type ConflictInfo {
-	expectedVersion: Int!
-	actualVersion: Int!
-	conflictingOperation: String!
-	updatedBy: String!
-}
 
-"""
-Result of a board operation mutation
-"""
-type BoardOperationResult {
-	success: Boolean!
-	board: Board!
-	conflict: ConflictInfo
-	appliedVersion: Int!
-}
-
-"""
-Partial tile data for diff operations
-Contains only the fields that changed
-"""
-type TileDiffData {
-	boardId: ID
-	position: Position
-	size: Dimensions
-}
-
-"""
-Represents a single diff operation on a tile
-"""
-type TileDiff {
-	tileId: String!
-	before: TileDiffData # null for insert operations
-	after: TileDiffData # null for delete operations
-	operationType: String!
-}
-
-"""
-Partial row data for diff operations
-Contains only the fields that changed
-"""
-type RowDiffData {
-	order: Float!
-}
-
-"""
-Represents a single diff operation on a row
-"""
-type RowDiff {
-	rowId: String!
-	before: RowDiffData # null for insert operations
-	after: RowDiffData # null for delete operations
-	operationType: String!
-}
 
 """
 Imprint - Aggregate root containing board and available tile pool
@@ -133,116 +62,40 @@ type Imprint {
 	pool: [Tile!]!
 }
 
-"""
-Union type for diffs (tile or row operations)
-"""
-union Diff = TileDiff | RowDiff
-
-"""
-Response from applying a diff mutation
-Returns updated Imprint on both success and conflict
-"""
-type DiffMutationResponse {
-	ok: Boolean!
-	latestVersion: Int
-	latestImprint: Imprint
-	latestHistory: [Diff!]
-}
 
 # ====================
 # Input Types
 # ====================
 
-input PositionInput {
-	x: Int!
-	rowId: ID! # ID of the row (stable reference)
-}
-
-input DimensionsInput {
-	width: Int!
-	height: Int!
-}
-
 """
-Input for placing a tile from TileExplorer onto the board
+Input for applying section changes to a board
 """
-input PlaceTileInput {
-	boardId: ID!
-	tileId: ID!
-	position: PositionInput!
-	expectedVersion: Int!
-}
-
-"""
-Input for resizing a tile on the board
-"""
-input ResizeTileInput {
-	boardId: ID!
-	tileId: ID!
-	newSize: DimensionsInput!
-	expectedVersion: Int!
-}
-
-"""
-Input for swapping tiles on the board
-"""
-input SwapTilesInput {
-	boardId: ID!
-	sourceTileId: ID!
-	targetTileId: ID!
-	maintainSizes: Boolean!
-	expectedVersion: Int!
-}
-
-"""
-Input for partial tile data in diff operations
-"""
-input TileDiffDataInput {
-	boardId: ID
-	position: PositionInput
-	size: DimensionsInput
-}
-
-"""
-Input for a tile diff operation
-"""
-input TileDiffInput {
-	tileId: String!
-	before: TileDiffDataInput
-	after: TileDiffDataInput
-	operationType: String!
-}
-
-"""
-Input for partial row data in diff operations
-"""
-input RowDiffDataInput {
-	order: Float!
-}
-
-"""
-Input for a row diff operation
-"""
-input RowDiffInput {
-	rowId: String!
-	before: RowDiffDataInput
-	after: RowDiffDataInput
-	operationType: String!
-}
-
-"""
-Input for applying a diff to the imprint
-Can be either a tile diff or a row diff
-"""
-input ApplyDiffInput {
+input ApplySectionChangesInput {
 	imprintId: ID!
 	version: Int!
-	tileDiff: TileDiffInput
-	rowDiff: RowDiffInput
+	diff: SectionChangeInput!
+}
+
+"""
+Input for applying row changes to a board
+"""
+input ApplyRowChangesInput {
+	imprintId: ID!
+	version: Int!
+	diff: RowChangeInput!
+}
+
+"""
+Input for applying area (tile placement) changes to a board
+"""
+input ApplyAreaChangesInput {
+	imprintId: ID!
+	version: Int!
+	diff: AreaChangeInput!
 }
 
 # ====================
-# NEW TYPES FOR BATCH DIFF ARCHITECTURE (Phase 1: Backward compatible)
+# BATCH DIFF ARCHITECTURE TYPES
 # ====================
 
 """
@@ -298,15 +151,15 @@ input AreaStateInput {
 }
 
 """
-AreaChange - single area change in a batch operation
+AreaChangeItem - single area change in a batch operation
 """
-type AreaChange {
+type AreaChangeItem {
 	tileId: String!
 	before: AreaState # null for PLACE operation
 	after: AreaState # null for REMOVE operation
 }
 
-input AreaChangeInput {
+input AreaChangeItemInput {
 	tileId: String!
 	before: AreaStateInput
 	after: AreaStateInput
@@ -326,15 +179,15 @@ input AreaMetaInput {
 }
 
 """
-AreaDiff - batch area (tile placement) operations
+AreaChange - batch area (tile placement) operations
 """
-type AreaDiff {
-	diff: [AreaChange!]!
+type AreaChange {
+	diff: [AreaChangeItem!]!
 	meta: AreaMeta!
 }
 
-input AreaDiffInput {
-	diff: [AreaChangeInput!]!
+input AreaChangeInput {
+	diff: [AreaChangeItemInput!]!
 	meta: AreaMetaInput!
 }
 
@@ -350,15 +203,15 @@ input RowStateInput {
 }
 
 """
-RowChange - single row change in a batch operation
+RowChangeItem - single row change in a batch operation
 """
-type RowChange {
+type RowChangeItem {
 	rowId: String!
 	before: RowState # null for INSERT operation
 	after: RowState # null for REMOVE operation
 }
 
-input RowChangeInput {
+input RowChangeItemInput {
 	rowId: String!
 	before: RowStateInput
 	after: RowStateInput
@@ -378,15 +231,15 @@ input RowMetaInput {
 }
 
 """
-RowDiffBatch - batch row operations
+RowChange - batch row operations
 """
-type RowDiffBatch {
-	diff: [RowChange!]!
+type RowChange {
+	diff: [RowChangeItem!]!
 	meta: RowMeta!
 }
 
-input RowDiffBatchInput {
-	diff: [RowChangeInput!]!
+input RowChangeInput {
+	diff: [RowChangeItemInput!]!
 	meta: RowMetaInput!
 }
 
@@ -406,15 +259,15 @@ input SectionStateInput {
 }
 
 """
-SectionChange - single section change in a batch operation
+SectionChangeItem - single section change in a batch operation
 """
-type SectionChange {
+type SectionChangeItem {
 	sectionId: String!
 	before: SectionState # null for INSERT operation
 	after: SectionState # null for REMOVE operation
 }
 
-input SectionChangeInput {
+input SectionChangeItemInput {
 	sectionId: String!
 	before: SectionStateInput
 	after: SectionStateInput
@@ -434,15 +287,15 @@ input SectionMetaInput {
 }
 
 """
-SectionDiff - batch section operations
+SectionChange - batch section operations
 """
-type SectionDiff {
-	diff: [SectionChange!]!
+type SectionChange {
+	diff: [SectionChangeItem!]!
 	meta: SectionMeta!
 }
 
-input SectionDiffInput {
-	diff: [SectionChangeInput!]!
+input SectionChangeInput {
+	diff: [SectionChangeItemInput!]!
 	meta: SectionMetaInput!
 }
 
@@ -470,6 +323,11 @@ type ApplyBoardChangesResponse {
 	problems: [ApplyBoardChangesProblem!]!
 }
 
+"""
+BoardChange union - represents a single change in board history
+"""
+union BoardChange = AreaChange | RowChange | SectionChange
+
 # ====================
 # Queries
 # ====================
@@ -487,27 +345,20 @@ type Query {
 
 type Mutation {
 	"""
-	Place a tile from TileExplorer onto the board
-	Uses optimistic concurrency control via expectedVersion
+	Apply section changes (INSERT_SECTION | REMOVE_SECTION)
+	Uses batch format with transaction semantics
 	"""
-	placeTile(input: PlaceTileInput!): BoardOperationResult!
+	applySectionChanges(input: ApplySectionChangesInput!): ApplyBoardChangesResponse!
 
 	"""
-	Resize a tile that's already on the board
-	Validates that new size fits in available space
+	Apply row changes (INSERT_ROW | REMOVE_ROW)
+	Uses batch format with transaction semantics
 	"""
-	resizeTile(input: ResizeTileInput!): BoardOperationResult!
+	applyRowChanges(input: ApplyRowChangesInput!): ApplyBoardChangesResponse!
 
 	"""
-	Swap two tiles on the board
-	Can maintain or change sizes based on maintainSizes flag
+	Apply area changes (PLACE_TILE | RESIZE_TILE | REMOVE_TILE | SWAP_TILE)
+	Uses batch format with transaction semantics
 	"""
-	swapTiles(input: SwapTilesInput!): BoardOperationResult!
-
-	"""
-	Apply a diff to the board (new diff-based approach)
-	Uses optimistic concurrency control via version field
-	Returns conflict information if version mismatch occurs
-	"""
-	applyDiff(input: ApplyDiffInput!): DiffMutationResponse!
+	applyAreaChanges(input: ApplyAreaChangesInput!): ApplyBoardChangesResponse!
 }

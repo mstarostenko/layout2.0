@@ -4,6 +4,7 @@
 
 import type { Board, Cell, Dimensions, Position, Tile, Row } from "~/types/board"
 import { calculateTileArea } from "~/types/board"
+import { sizeToWidthHeight } from "~/types/diff"
 
 /**
  * Create an empty board with given dimensions
@@ -23,7 +24,7 @@ export function createEmptyBoard(id: string, width: 4 = 4, initialRowCount = 3):
 
 		// Create 4 empty cells for this row
 		for (let x = 0; x < width; x++) {
-			cells.push({ x, rowId, tile: null })
+			cells.push({ position: { x, rowId }, tile: null })
 		}
 	}
 
@@ -42,7 +43,7 @@ export function createEmptyBoard(id: string, width: 4 = 4, initialRowCount = 3):
  * Get a cell at specific position
  */
 export function getCellAt(board: Board, position: Position): Cell | undefined {
-	return board.cells.find((cell) => cell.x === position.x && cell.rowId === position.rowId)
+	return board.cells.find((cell) => cell.position.x === position.x && cell.position.rowId === position.rowId)
 }
 
 /**
@@ -66,14 +67,17 @@ export function getCellsOccupiedByTile(board: Board, tile: Tile): Position[] {
 	const startRow = board.rows.find((r) => r.id === tile.position!.rowId)
 	if (!startRow) return []
 
+	// Convert TileAreaSize to dimensions
+	const { width, height } = sizeToWidthHeight(tile.size)
+
 	// Get sorted rows to determine which rows the tile spans
 	const sortedRows = [...board.rows].sort((a, b) => a.order - b.order)
 	const startRowIndex = sortedRows.findIndex((r) => r.id === startRow.id)
-	const rowsToOccupy = sortedRows.slice(startRowIndex, startRowIndex + tile.size.height)
+	const rowsToOccupy = sortedRows.slice(startRowIndex, startRowIndex + height)
 
 	// Generate positions for all cells
 	for (const row of rowsToOccupy) {
-		for (let dx = 0; dx < tile.size.width; dx++) {
+		for (let dx = 0; dx < width; dx++) {
 			positions.push({
 				x: tile.position.x + dx,
 				rowId: row.id,
@@ -215,8 +219,11 @@ export function getTilesAtPosition(board: Board, position: Position, tiles: Tile
 	return tiles.filter((tile) => {
 		if (!tile.position) return false
 
+		// Convert TileAreaSize to dimensions
+		const { width, height } = sizeToWidthHeight(tile.size)
+
 		// Check x overlap
-		if (position.x < tile.position.x || position.x >= tile.position.x + tile.size.width) {
+		if (position.x < tile.position.x || position.x >= tile.position.x + width) {
 			return false
 		}
 
@@ -226,7 +233,7 @@ export function getTilesAtPosition(board: Board, position: Position, tiles: Tile
 
 		const sortedRows = [...board.rows].sort((a, b) => a.order - b.order)
 		const tileStartIndex = sortedRows.findIndex((r) => r.id === tileStartRow.id)
-		const tileEndIndex = tileStartIndex + tile.size.height - 1
+		const tileEndIndex = tileStartIndex + height - 1
 		const targetIndex = sortedRows.findIndex((r) => r.id === targetRow.id)
 
 		return targetIndex >= tileStartIndex && targetIndex <= tileEndIndex
@@ -241,6 +248,9 @@ export function updateBoardCellsAfterPlacement(board: Board, tile: Tile): Board 
 
 	const tilePos = tile.position
 
+	// Convert TileAreaSize to dimensions
+	const { width, height } = sizeToWidthHeight(tile.size)
+
 	// Find the starting row
 	const startRow = board.rows.find((r) => r.id === tilePos.rowId)
 	if (!startRow) {
@@ -251,13 +261,13 @@ export function updateBoardCellsAfterPlacement(board: Board, tile: Tile): Board 
 	// Get rows sorted by order to determine which rows the tile spans
 	const sortedRows = [...board.rows].sort((a, b) => a.order - b.order)
 	const startRowIndex = sortedRows.findIndex((r) => r.id === startRow.id)
-	const rowsToOccupy = sortedRows.slice(startRowIndex, startRowIndex + tile.size.height)
+	const rowsToOccupy = sortedRows.slice(startRowIndex, startRowIndex + height)
 	const occupiedRowIds = new Set(rowsToOccupy.map((r) => r.id))
 
 	const newCells = board.cells.map((cell) => {
 		// Check if this cell is occupied by the tile
 		const isOccupied =
-			cell.x >= tilePos.x && cell.x < tilePos.x + tile.size.width && occupiedRowIds.has(cell.rowId)
+			cell.position.x >= tilePos.x && cell.position.x < tilePos.x + width && occupiedRowIds.has(cell.position.rowId)
 
 		if (isOccupied) {
 			return { ...cell, tile }

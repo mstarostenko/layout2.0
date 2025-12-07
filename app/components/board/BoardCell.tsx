@@ -16,11 +16,11 @@ export function BoardCell({ cell, isDropTarget, onDrop, isRowHovered }: BoardCel
 	const isEmpty = cell.tile === null
 
 	const { setNodeRef, isOver } = useDroppable({
-		id: `cell-${cell.x}-${cell.rowId}`,
+		id: `cell-${cell.position.x}-${cell.position.rowId}`,
 		data: {
 			type: "cell",
-			x: cell.x,
-			rowId: cell.rowId,
+			x: cell.position.x,
+			rowId: cell.position.rowId,
 			isEmpty,
 		},
 		disabled: !isEmpty, // Can't drop on occupied cells
@@ -36,26 +36,26 @@ export function BoardCell({ cell, isDropTarget, onDrop, isRowHovered }: BoardCel
 			}
         ${isDropTarget || isOver ? "border-2 border-blue-400 bg-blue-100" : ""}
       `}
-			data-x={cell.x}
-			data-row-id={cell.rowId}
+			data-x={cell.position.x}
+			data-row-id={cell.position.rowId}
 			data-tile-id={cell.tile?.id}
 			role="button"
 			tabIndex={0}
 			onClick={() => {
 				if (isEmpty && onDrop) {
-					onDrop(cell.x, cell.rowId)
+					onDrop(cell.position.x, cell.position.rowId)
 				}
 			}}
 			onKeyDown={(e) => {
 				if ((e.key === "Enter" || e.key === " ") && isEmpty && onDrop) {
 					e.preventDefault()
-					onDrop(cell.x, cell.rowId)
+					onDrop(cell.position.x, cell.position.rowId)
 				}
 			}}
 		>
 			{/* Debug info - can be removed in production */}
 			<div className="p-1 text-gray-400 text-xs">
-				{cell.x},{cell.rowId.slice(-4)}
+				{cell.position.x},{cell.position.rowId.slice(-4)}
 			</div>
 		</div>
 	)
