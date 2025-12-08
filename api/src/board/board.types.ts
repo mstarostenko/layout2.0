@@ -13,49 +13,6 @@ export interface Row {
   createdAt: string;   // ISO timestamp
 }
 
-
-/**
- * Cell in the board grid
- * References row by stable ID instead of numeric y-coordinate
- */
-export interface Cell {
-  x: number;
-  rowId: string;
-  tile: Tile | null;
-}
-
-/**
- * Board state with stable row IDs
- * Height is computed as rows.length
- */
-export interface Board {
-  id: string;
-  version: number;
-  history: BoardChange[];  // History of all changes applied to this board
-  width: 4;
-  rows: Row[];    // Array of rows with stable IDs (height = rows.length)
-  cells: Cell[];
-  updatedAt: string;
-  updatedBy: string;
-}
-
-export interface Tile {
-  id: string;
-  boardId: string | null;
-  position: CellPosition | null;
-  size: TileAreaSize;  // Use TileAreaSize enum instead of Dimensions object
-}
-
-export interface Imprint {
-  id: string;
-  board: Board;
-  pool: Tile[];
-}
-
-// ============================================================================
-// BATCH DIFF ARCHITECTURE TYPES
-// ============================================================================
-
 /**
  * TileAreaSize enum - compact representation of tile dimensions
  * Replaces separate width/height with single enum value
@@ -74,11 +31,20 @@ export enum TileAreaSize {
 
 /**
  * CellPosition - explicit position type
- * Replaces inline x/rowId in Cell
  */
 export interface CellPosition {
   x: number; // 0-3
   rowId: string;
+}
+
+/**
+ * Tile - pure data object
+ * In TileArea architecture, tiles don't have placement data
+ * Position and size are in TileArea, not in Tile
+ */
+export interface Tile {
+  id: string;
+  title: string;
 }
 
 /**
@@ -90,6 +56,42 @@ export interface TileArea {
   size: TileAreaSize;
   tile: Tile;
 }
+
+/**
+ * Cell in the board grid
+ * References row by stable ID instead of numeric y-coordinate
+ * Now uses tileArea to separate placement from tile data
+ */
+export interface Cell {
+  x: number;
+  rowId: string;
+  tileArea: TileArea | null;
+}
+
+/**
+ * Board state with stable row IDs
+ * Height is computed as rows.length
+ */
+export interface Board {
+  id: string;
+  version: number;
+  history: BoardChange[];  // History of all changes applied to this board
+  width: 4;
+  rows: Row[];    // Array of rows with stable IDs (height = rows.length)
+  cells: Cell[];
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface Imprint {
+  id: string;
+  board: Board;
+  pool: Tile[];
+}
+
+// ============================================================================
+// BATCH DIFF ARCHITECTURE TYPES
+// ============================================================================
 
 /**
  * DiffSource - indicates the source of a diff operation

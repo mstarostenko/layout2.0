@@ -13,7 +13,7 @@ interface BoardCellProps {
 }
 
 export function BoardCell({ cell, isDropTarget, onDrop, isRowHovered }: BoardCellProps) {
-	const isEmpty = cell.tile === null
+	const isEmpty = cell.tileArea === null
 
 	const { setNodeRef, isOver } = useDroppable({
 		id: `cell-${cell.position.x}-${cell.position.rowId}`,
@@ -38,7 +38,7 @@ export function BoardCell({ cell, isDropTarget, onDrop, isRowHovered }: BoardCel
       `}
 			data-x={cell.position.x}
 			data-row-id={cell.position.rowId}
-			data-tile-id={cell.tile?.id}
+			data-tile-id={cell.tileArea?.tile.id}
 			role="button"
 			tabIndex={0}
 			onClick={() => {

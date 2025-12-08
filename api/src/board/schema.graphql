@@ -17,22 +17,31 @@ type Row {
 
 
 """
+TileArea - represents a tile placement on the board
+Separates placement metadata (position, size) from tile data
+"""
+type TileArea {
+	position: CellPosition!
+	size: TileAreaSize!
+	tile: Tile!
+}
+
+"""
 A single cell in the board grid
 References row by stable ID instead of numeric y-coordinate
 """
 type Cell {
 	position: CellPosition!
-	tile: Tile # null means empty cell
+	tileArea: TileArea # null means empty cell (changed from 'tile')
 }
 
 """
-A tile that can be placed on the board or exist in TileExplorer
+A tile - pure data without placement metadata
+Title is required, user provides when creating tile
 """
 type Tile {
 	id: ID!
-	boardId: ID # null if in TileExplorer
-	position: CellPosition # null if in TileExplorer
-	size: TileAreaSize!
+	title: String!
 }
 
 """
@@ -54,7 +63,8 @@ type Board {
 
 """
 Imprint - Aggregate root containing board and available tile pool
-Server computes which tiles are in pool vs on board
+Pool contains pure Tile objects without placement metadata (position/size)
+Placement is tracked via TileArea in board cells
 """
 type Imprint {
 	id: ID!
@@ -139,6 +149,7 @@ input CellPositionInput {
 
 """
 AreaState - state for area (tile placement) operations
+Only position and size - tileId is at AreaChangeItem level
 """
 type AreaState {
 	position: CellPosition!

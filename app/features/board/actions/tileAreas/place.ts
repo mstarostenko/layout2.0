@@ -18,6 +18,8 @@ import type {
  * @param tileId - ID of tile to place from pool
  * @param position - Position to place tile at
  * @returns AreaChange commit
+ *
+ * Note: All tiles placed from pool start as 1x1 size (w1h1)
  */
 export function createCommit(imprint: Imprint, tileId: string, position: Position): AreaChange {
 	// Find tile in pool
@@ -36,7 +38,7 @@ export function createCommit(imprint: Imprint, tileId: string, position: Positio
 						x: position.x as number,
 						rowId: position.rowId,
 					},
-					size: tile.size,
+					size: "w1h1", // All tiles start as 1x1
 				},
 			},
 		],

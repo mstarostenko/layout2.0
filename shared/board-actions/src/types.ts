@@ -9,22 +9,26 @@ export interface Row {
 	createdAt: string
 }
 
+export interface TileArea {
+	position: {
+		x: number
+		rowId: string
+	}
+	size: string // TileAreaSize enum as string
+	tile: Tile
+}
+
 export interface Cell {
 	position: {
 		x: number
 		rowId: string
 	}
-	tile: Tile | null
+	tileArea: TileArea | null
 }
 
 export interface Tile {
 	id: string
-	boardId: string | null
-	position: {
-		x: number
-		rowId: string
-	} | null
-	size: string // TileAreaSize enum as string
+	title: string
 }
 
 export interface Board {
@@ -40,13 +44,13 @@ export interface Board {
 /**
  * Imprint - Aggregate root containing board and available tile pool
  * Represents the complete state for board operations:
- * - board: Current grid state
- * - pool: Available tiles (moved to pool on removal from board)
+ * - board: Current grid state with TileAreas (placement + tile data)
+ * - pool: Pure Tile objects without placement metadata
  */
 export interface Imprint {
 	id: string
 	board: Board
-	pool: Tile[] // Tiles available but not placed on board
+	pool: Tile[] // Pure tiles without position/size metadata
 }
 
 export interface RowTilePosition {

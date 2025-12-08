@@ -8,6 +8,7 @@ import {
   Board,
   Cell,
   Tile,
+  TileArea,
   Imprint,
   Row,
   // New batch types (renamed for consistency)
@@ -59,14 +60,14 @@ export class BoardStore {
     const board1 = this.createEmptyBoard('board-1', 4, 5);
     this.store.boards.set('board-1', { board: board1, history: [] });
 
-    // Create demo tiles with TileAreaSize enum strings
+    // Create demo tiles (pure data objects with only id and title)
     const demoTiles: Tile[] = [
-      { id: 'A', boardId: null, position: null, size: TileAreaSize.w1h1 },
-      { id: 'B', boardId: null, position: null, size: TileAreaSize.w1h1 },
-      { id: 'C', boardId: null, position: null, size: TileAreaSize.w1h1 },
-      { id: 'D', boardId: null, position: null, size: TileAreaSize.w1h1 },
-      { id: 'E', boardId: null, position: null, size: TileAreaSize.w1h1 },
-      { id: 'F', boardId: null, position: null, size: TileAreaSize.w1h1 },
+      { id: 'A', title: 'Tile A' },
+      { id: 'B', title: 'Tile B' },
+      { id: 'C', title: 'Tile C' },
+      { id: 'D', title: 'Tile D' },
+      { id: 'E', title: 'Tile E' },
+      { id: 'F', title: 'Tile F' },
     ];
 
     for (const tile of demoTiles) {
@@ -96,7 +97,7 @@ export class BoardStore {
 
       // Create 4 empty cells for this row
       for (let x = 0; x < width; x++) {
-        cells.push({ x, rowId, tile: null });
+        cells.push({ x, rowId, tileArea: null });
       }
     }
 
@@ -128,11 +129,23 @@ export class BoardStore {
   }
 
   /**
-   * Get tiles available for a board (not placed on any board)
+   * Get tiles available for a board (not placed on the board)
+   * Pool = all tiles that are NOT in the board's cells
    */
   getAvailableTiles(boardId: string): Tile[] {
+    const board = this.getBoard(boardId);
+    if (!board) return [];
+
+    // Get all tile IDs that are placed on the board
+    const placedTileIds = new Set(
+      board.cells
+        .filter((c) => c.tileArea !== null)
+        .map((c) => c.tileArea!.tile.id)
+    );
+
+    // Return tiles that are NOT placed on the board
     return Array.from(this.store.tiles.values()).filter(
-      (tile) => tile.boardId === null || tile.boardId === boardId,
+      (tile) => !placedTileIds.has(tile.id)
     );
   }
 
@@ -165,11 +178,10 @@ export class BoardStore {
 
   /**
    * Update cells after tile placement using rowId-based coordinates
+   * Places a TileArea on all cells it occupies
    */
-  updateCellsAfterPlacement(board: Board, tile: Tile): Board {
-    if (!tile.position) return board;
-
-    const tilePos = tile.position;
+  updateCellsAfterPlacement(board: Board, tileArea: TileArea): Board {
+    const tilePos = tileArea.position;
 
     // Find the starting row by rowId
     const startRow = board.rows.find(r => r.id === tilePos.rowId);
@@ -179,7 +191,7 @@ export class BoardStore {
     }
 
     // Convert TileAreaSize to dimensions for calculations
-    const { width, height } = sizeToWidthHeight(tile.size);
+    const { width, height } = sizeToWidthHeight(tileArea.size);
 
     // Get rows sorted by order to determine which rows the tile spans
     const sortedRows = [...board.rows].sort((a, b) => a.order - b.order);
@@ -195,7 +207,7 @@ export class BoardStore {
         occupiedRowIds.has(cell.rowId);
 
       if (isOccupied) {
-        return { ...cell, tile };
+        return { ...cell, tileArea };
       }
       return cell;
     });
@@ -212,8 +224,8 @@ export class BoardStore {
    */
   clearCellsForTile(board: Board, tileId: string): Board {
     const updatedCells = board.cells.map((cell) => {
-      if (cell.tile?.id === tileId) {
-        return { ...cell, tile: null };
+      if (cell.tileArea?.tile.id === tileId) {
+        return { ...cell, tileArea: null };
       }
       return cell;
     });
@@ -270,7 +282,7 @@ export class BoardStore {
         );
         if (!cell) return false;
 
-        if (cell.tile !== null && cell.tile.id !== excludeTileId) {
+        if (cell.tileArea !== null && cell.tileArea.tile.id !== excludeTileId) {
           return false;
         }
       }
@@ -289,10 +301,8 @@ export class BoardStore {
       throw new Error(`Imprint ${imprintId} not found`);
     }
 
-    // Pool = tiles with boardId=null
-    const pool = Array.from(this.store.tiles.values()).filter(
-      (tile) => tile.boardId === null,
-    );
+    // Pool = tiles that are NOT placed on the board
+    const pool = this.getAvailableTiles(imprintId);
 
     return {
       id: imprintId,
@@ -436,6 +446,7 @@ export class BoardStore {
 
   /**
    * Apply a single area change to board
+   * Creates TileArea objects and places them on cells
    */
   private applyAreaChange(board: Board, changeItem: AreaChangeItem): Board {
     const tile = this.getTile(changeItem.tileId);
@@ -446,31 +457,20 @@ export class BoardStore {
 
     // PLACE operation: before=null, after=present
     if (changeItem.before === null && changeItem.after !== null) {
-      const updatedTile: Tile = {
-        ...tile,
-        boardId: board.id,
+      // Create TileArea for placement
+      const tileArea: TileArea = {
         position: changeItem.after.position,
-        size: changeItem.after.size,  // Keep as TileAreaSize enum
+        size: changeItem.after.size,
+        tile,
       };
 
-      // Update tile in store
-      this.store.tiles.set(tile.id, updatedTile);
-
-      // Update board cells
-      return this.updateCellsAfterPlacement(board, updatedTile);
+      // Update board cells with TileArea
+      return this.updateCellsAfterPlacement(board, tileArea);
     }
 
     // REMOVE operation: before=present, after=null
     if (changeItem.before !== null && changeItem.after === null) {
-      // Update tile in store (move to pool)
-      const updatedTile: Tile = {
-        ...tile,
-        boardId: null,
-        position: null,
-      };
-      this.store.tiles.set(tile.id, updatedTile);
-
-      // Clear cells
+      // Clear tileArea from cells (tile automatically goes back to pool)
       return this.clearCellsForTile(board, tile.id);
     }
 
@@ -479,16 +479,15 @@ export class BoardStore {
       // Clear old cells
       let updated = this.clearCellsForTile(board, tile.id);
 
-      // Update tile - keep size as TileAreaSize enum
-      const updatedTile: Tile = {
-        ...tile,
+      // Create new TileArea with updated position/size
+      const tileArea: TileArea = {
         position: changeItem.after.position,
-        size: changeItem.after.size,  // Keep as TileAreaSize enum
+        size: changeItem.after.size,
+        tile,
       };
-      this.store.tiles.set(tile.id, updatedTile);
 
       // Place at new position
-      return this.updateCellsAfterPlacement(updated, updatedTile);
+      return this.updateCellsAfterPlacement(updated, tileArea);
     }
 
     return board;
@@ -602,10 +601,10 @@ export class BoardStore {
 
       // Create 4 empty cells
       const newCells: Cell[] = [
-        { x: 0, rowId: changeItem.rowId, tile: null },
-        { x: 1, rowId: changeItem.rowId, tile: null },
-        { x: 2, rowId: changeItem.rowId, tile: null },
-        { x: 3, rowId: changeItem.rowId, tile: null },
+        { x: 0, rowId: changeItem.rowId, tileArea: null },
+        { x: 1, rowId: changeItem.rowId, tileArea: null },
+        { x: 2, rowId: changeItem.rowId, tileArea: null },
+        { x: 3, rowId: changeItem.rowId, tileArea: null },
       ];
 
       return {
@@ -637,19 +636,8 @@ export class BoardStore {
         })
         .sort((a, b) => a.order - b.order);
 
+      // Remove cells in the row (tiles automatically return to pool)
       const updatedCells = board.cells.filter((c) => c.rowId !== changeItem.rowId);
-
-      // Move tiles to pool
-      const tilesInRow = board.cells
-        .filter((c) => c.rowId === changeItem.rowId && c.tile !== null)
-        .map((c) => c.tile!.id);
-
-      for (const tileId of tilesInRow) {
-        const tile = this.getTile(tileId);
-        if (tile) {
-          this.updateTile({ ...tile, boardId: null, position: null });
-        }
-      }
 
       return {
         ...board,

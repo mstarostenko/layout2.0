@@ -99,10 +99,10 @@ export function commit(imprint: Imprint, change: RowChange): Imprint {
 	updatedRows.sort((a, b) => a.order - b.order)
 
 	const newCells = [
-		{ position: { x: 0, rowId: item.rowId }, tile: null },
-		{ position: { x: 1, rowId: item.rowId }, tile: null },
-		{ position: { x: 2, rowId: item.rowId }, tile: null },
-		{ position: { x: 3, rowId: item.rowId }, tile: null },
+		{ position: { x: 0, rowId: item.rowId }, tileArea: null },
+		{ position: { x: 1, rowId: item.rowId }, tileArea: null },
+		{ position: { x: 2, rowId: item.rowId }, tileArea: null },
+		{ position: { x: 3, rowId: item.rowId }, tileArea: null },
 	]
 
 	return {

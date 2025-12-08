@@ -149,16 +149,20 @@ export class Row {
     createdAt: string;
 }
 
+export class TileArea {
+    position: CellPosition;
+    size: TileAreaSize;
+    tile: Tile;
+}
+
 export class Cell {
     position: CellPosition;
-    tile?: Nullable<Tile>;
+    tileArea?: Nullable<TileArea>;
 }
 
 export class Tile {
     id: string;
-    boardId?: Nullable<string>;
-    position?: Nullable<CellPosition>;
-    size: TileAreaSize;
+    title: string;
 }
 
 export class Board {

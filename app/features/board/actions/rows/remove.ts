@@ -24,11 +24,11 @@ export function createCommit(imprint: Imprint, rowId: string): RowChange {
 
 	// Find all tiles on the row being removed
 	const tilesInRow = imprint.board.cells
-		.filter((c) => c.position.rowId === rowId && c.tile)
+		.filter((c) => c.position.rowId === rowId && c.tileArea)
 		.map((c) => ({
-			tileId: c.tile!.id,
+			tileId: c.tileArea!.tile.id,
 			x: c.position.x,
-			size: c.tile!.size,
+			size: c.tileArea!.size,
 		}))
 
 	const change: RowChange = {

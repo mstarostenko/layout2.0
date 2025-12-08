@@ -330,8 +330,8 @@ export function useBoard({ boardId, onConflict }: UseBoardOptions) {
   const allTiles = [
     ...optimisticImprint.pool,
     ...optimisticImprint.board.cells
-      .filter((c) => c.tile)
-      .map((c) => c.tile as Tile),
+      .filter((c) => c.tileArea)
+      .map((c) => c.tileArea!.tile),
   ];
 
   const historyManager = useHistory();
@@ -708,7 +708,7 @@ export function useBoard({ boardId, onConflict }: UseBoardOptions) {
         ...commit.meta,
         source: DiffSource.UNDO,
       },
-    };
+    } as RowChange | AreaChange;
 
     enqueueOperation(undoCommit, DiffSource.UNDO);
   };
@@ -764,7 +764,7 @@ export function useBoard({ boardId, onConflict }: UseBoardOptions) {
         ...commit.meta,
         source: DiffSource.REDO,
       },
-    };
+    } as RowChange | AreaChange;
 
     enqueueOperation(redoCommit, DiffSource.REDO);
   };

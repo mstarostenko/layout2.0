@@ -3,17 +3,15 @@
  * Shared between client and server
  */
 
-import type { Imprint, Board, Tile, AreaChange } from "../types"
-import { sizeToWidthHeight, findTileInImprint } from "../helpers"
+import type { Imprint, Board, TileArea, AreaChange } from "../types"
+import { sizeToWidthHeight, findTileInImprint, createTileArea } from "../helpers"
 
 /**
- * Update board cells after placing a tile
+ * Update board cells after placing a tileArea
  */
-function updateBoardCellsAfterPlacement(board: Board, tile: Tile): Board {
-	if (!tile.position) return board
-
-	const tilePos = tile.position
-	const { width, height } = sizeToWidthHeight(tile.size)
+function updateBoardCellsAfterPlacement(board: Board, tileArea: TileArea): Board {
+	const tilePos = tileArea.position
+	const { width, height } = sizeToWidthHeight(tileArea.size)
 
 	const startRow = board.rows.find((r) => r.id === tilePos.rowId)
 	if (!startRow) {
@@ -31,7 +29,7 @@ function updateBoardCellsAfterPlacement(board: Board, tile: Tile): Board {
 			cell.position.x >= tilePos.x && cell.position.x < tilePos.x + width && occupiedRowIds.has(cell.position.rowId)
 
 		if (isOccupied) {
-			return { ...cell, tile }
+			return { ...cell, tileArea }
 		}
 		return cell
 	})
@@ -44,12 +42,12 @@ function updateBoardCellsAfterPlacement(board: Board, tile: Tile): Board {
 }
 
 /**
- * Update board cells after removing a tile
+ * Update board cells after removing a tileArea
  */
 function updateBoardCellsAfterRemoval(board: Board, tileId: string): Board {
 	const newCells = board.cells.map((cell) => {
-		if (cell.tile?.id === tileId) {
-			return { ...cell, tile: null }
+		if (cell.tileArea?.tile.id === tileId) {
+			return { ...cell, tileArea: null }
 		}
 		return cell
 	})
@@ -80,14 +78,10 @@ function revertCommit(imprint: Imprint, change: AreaChange): Imprint {
 	// Remove from old position
 	let updated = updateBoardCellsAfterRemoval(imprint.board, tile.id)
 
-	// Place at after position with after size (after inversion)
-	const updatedTile: Tile = {
-		...tile,
-		position: item.after!.position,
-		size: item.after!.size,
-	}
+	// Create TileArea at after position with after size (after inversion)
+	const tileArea = createTileArea(tile, item.after!.position, item.after!.size)
 
-	const newBoard = updateBoardCellsAfterPlacement(updated, updatedTile)
+	const newBoard = updateBoardCellsAfterPlacement(updated, tileArea)
 
 	return {
 		...imprint,
@@ -138,14 +132,10 @@ export function commit(imprint: Imprint, change: AreaChange): Imprint {
 	// Remove from old position
 	let updated = updateBoardCellsAfterRemoval(imprint.board, tile.id)
 
-	// Place at new position with new size
-	const updatedTile: Tile = {
-		...tile,
-		position: item.after!.position,
-		size: item.after!.size,
-	}
+	// Create TileArea at new position with new size
+	const tileArea = createTileArea(tile, item.after!.position, item.after!.size)
 
-	const newBoard = updateBoardCellsAfterPlacement(updated, updatedTile)
+	const newBoard = updateBoardCellsAfterPlacement(updated, tileArea)
 
 	return {
 		...imprint,

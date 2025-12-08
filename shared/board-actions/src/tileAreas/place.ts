@@ -3,17 +3,15 @@
  * Shared between client and server
  */
 
-import type { Imprint, Board, Tile, AreaChange } from "../types"
-import { sizeToWidthHeight, findTileInImprint, tileForPool } from "../helpers"
+import type { Imprint, Board, TileArea, AreaChange } from "../types"
+import { sizeToWidthHeight, findTileInImprint, createTileArea } from "../helpers"
 
 /**
- * Update board cells after placing a tile
+ * Update board cells after placing a tileArea
  */
-function updateBoardCellsAfterPlacement(board: Board, tile: Tile): Board {
-	if (!tile.position) return board
-
-	const tilePos = tile.position
-	const { width, height } = sizeToWidthHeight(tile.size)
+function updateBoardCellsAfterPlacement(board: Board, tileArea: TileArea): Board {
+	const tilePos = tileArea.position
+	const { width, height } = sizeToWidthHeight(tileArea.size)
 
 	const startRow = board.rows.find((r) => r.id === tilePos.rowId)
 	if (!startRow) {
@@ -30,7 +28,7 @@ function updateBoardCellsAfterPlacement(board: Board, tile: Tile): Board {
 			cell.position.x >= tilePos.x && cell.position.x < tilePos.x + width && occupiedRowIds.has(cell.position.rowId)
 
 		if (isOccupied) {
-			return { ...cell, tile }
+			return { ...cell, tileArea }
 		}
 		return cell
 	})
@@ -52,24 +50,27 @@ function canRevertCommit(_imprint: Imprint, _change: AreaChange): boolean {
 
 /**
  * Private: Revert PLACE_TILE (pure application without checks)
- * UNDO for PLACE means REMOVE the tile from board and ADD to pool
+ * UNDO for PLACE means REMOVE the tileArea from board and ADD tile to pool
  */
 function revertCommit(imprint: Imprint, change: AreaChange): Imprint {
 	const item = change.diff[0]
 
-	// Find tile on board
-	const tileOnBoard = imprint.board.cells.find((c) => c.tile?.id === item.tileId)?.tile
+	// Find tileArea on board
+	const cell = imprint.board.cells.find((c) => c.tileArea?.tile.id === item.tileId)
+	const tileArea = cell?.tileArea
 
-	// Remove tile from board cells
+	if (!tileArea) return imprint
+
+	// Remove tileArea from board cells
 	const newCells = imprint.board.cells.map((cell) => {
-		if (cell.tile?.id === item.tileId) {
-			return { ...cell, tile: null }
+		if (cell.tileArea?.tile.id === item.tileId) {
+			return { ...cell, tileArea: null }
 		}
 		return cell
 	})
 
-	// Add tile back to pool
-	const newPool = tileOnBoard ? [...imprint.pool, tileForPool(tileOnBoard)] : imprint.pool
+	// Add pure tile back to pool
+	const newPool = [...imprint.pool, tileArea.tile]
 
 	return {
 		...imprint,
@@ -112,7 +113,7 @@ export function canCommit(imprint: Imprint, change: AreaChange): boolean {
 /**
  * Commit PLACE_TILE change to imprint
  * Pure transformation - assumes canCommit was called
- * USER: Remove tile from pool, place on board
+ * USER: Remove tile from pool, create TileArea, place on board
  */
 export function commit(imprint: Imprint, change: AreaChange): Imprint {
 	if (change.meta.source === "UNDO") {
@@ -122,14 +123,11 @@ export function commit(imprint: Imprint, change: AreaChange): Imprint {
 	const item = change.diff[0]
 	const tile = findTileInImprint(imprint, item.tileId)!
 
-	const updatedTile: Tile = {
-		...tile,
-		boardId: imprint.board.id,
-		position: item.after!.position,
-		size: item.after!.size,
-	}
+	// Create TileArea for placement
+	const tileArea = createTileArea(tile, item.after!.position, item.after!.size)
 
-	const newBoard = updateBoardCellsAfterPlacement(imprint.board, updatedTile)
+	// Update board with tileArea
+	const newBoard = updateBoardCellsAfterPlacement(imprint.board, tileArea)
 
 	// Remove tile from pool
 	const newPool = imprint.pool.filter((t) => t.id !== item.tileId)

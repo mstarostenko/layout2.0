@@ -1,44 +1,43 @@
 /**
  * Component representing a tile on the board
+ * Uses TileArea which contains position, size, and tile data
  */
 
-import type { Board, Tile } from "~/types/board"
+import type { Board, TileArea } from "~/types/board"
 import { sizeToWidthHeight } from "~/types/diff"
 
 interface BoardTileProps {
-	tile: Tile
+	tileArea: TileArea
 	board: Board
 	onResize?: (newSize: { width: number; height: number }) => void
 	isResizing?: boolean
 	isDragging?: boolean
 }
 
-export function BoardTile({ tile, board, onResize, isResizing, isDragging }: BoardTileProps) {
-	if (!tile.position) return null
-
+export function BoardTile({ tileArea, board, onResize, isResizing, isDragging }: BoardTileProps) {
 	// Convert TileAreaSize string to dimensions
-	const { width, height } = sizeToWidthHeight(tile.size)
+	const { width, height } = sizeToWidthHeight(tileArea.size)
 
 	// Calculate y-position based on row order
 	const sortedRows = [...board.rows].sort((a, b) => a.order - b.order)
-	const rowIndex = sortedRows.findIndex((r) => r.id === tile.position!.rowId)
+	const rowIndex = sortedRows.findIndex((r) => r.id === tileArea.position.rowId)
 	const topPosition = rowIndex >= 0 ? rowIndex * 100 : 0
 
 	return (
 		<div
 			className="absolute flex cursor-move items-center justify-center rounded-lg border-2 border-blue-600 bg-blue-500 text-white transition-all hover:bg-blue-600"
 			style={{
-				left: `${tile.position.x * 100}px`,
+				left: `${tileArea.position.x * 100}px`,
 				top: `${topPosition}px`,
 				width: `${width * 100}px`,
 				height: `${height * 100}px`,
 				opacity: isDragging ? 0.5 : 1,
 				zIndex: isDragging ? 10 : 1,
 			}}
-			data-tile-id={tile.id}
+			data-tile-id={tileArea.tile.id}
 		>
 			<div className="flex flex-col items-center gap-1">
-				<span className="font-bold text-lg">{tile.id}</span>
+				<span className="font-bold text-lg">{tileArea.tile.title}</span>
 				<span className="text-xs opacity-75">
 					{width}×{height}
 				</span>

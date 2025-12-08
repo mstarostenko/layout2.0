@@ -20,40 +20,43 @@ import type {
  * @returns AreaChange commit with two changes (swap)
  */
 export function createCommit(imprint: Imprint, tile1Id: string, tile2Id: string): AreaChange {
-	// Find both tiles on board
-	const tile1 = imprint.board.cells.find((cell) => cell.tile?.id === tile1Id)?.tile
-	const tile2 = imprint.board.cells.find((cell) => cell.tile?.id === tile2Id)?.tile
+	// Find both tileAreas on board
+	const tileArea1 = imprint.board.cells.find((cell) => cell.tileArea?.tile.id === tile1Id)?.tileArea
+	const tileArea2 = imprint.board.cells.find((cell) => cell.tileArea?.tile.id === tile2Id)?.tileArea
 
-	if (!tile1 || !tile1.position) {
+	if (!tileArea1) {
 		throw new Error(`Cannot swap: tile ${tile1Id} not found on board`)
 	}
 
-	if (!tile2 || !tile2.position) {
+	if (!tileArea2) {
 		throw new Error(`Cannot swap: tile ${tile2Id} not found on board`)
 	}
+
+	const tile1 = tileArea1.tile
+	const tile2 = tileArea2.tile
 
 	const change: AreaChange = {
 		diff: [
 			{
 				tileId: tile1.id,
 				before: {
-					position: { x: tile1.position.x as number, rowId: tile1.position.rowId },
-					size: tile1.size,
+					position: { x: tileArea1.position.x, rowId: tileArea1.position.rowId },
+					size: tileArea1.size,
 				},
 				after: {
-					position: { x: tile2.position.x as number, rowId: tile2.position.rowId },
-					size: tile1.size, // Keep original size
+					position: { x: tileArea2.position.x, rowId: tileArea2.position.rowId },
+					size: tileArea1.size, // Keep original size
 				},
 			},
 			{
 				tileId: tile2.id,
 				before: {
-					position: { x: tile2.position.x as number, rowId: tile2.position.rowId },
-					size: tile2.size,
+					position: { x: tileArea2.position.x, rowId: tileArea2.position.rowId },
+					size: tileArea2.size,
 				},
 				after: {
-					position: { x: tile1.position.x as number, rowId: tile1.position.rowId },
-					size: tile2.size, // Keep original size
+					position: { x: tileArea1.position.x, rowId: tileArea1.position.rowId },
+					size: tileArea2.size, // Keep original size
 				},
 			},
 		],

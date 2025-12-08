@@ -19,20 +19,22 @@ import type {
  * @returns AreaChange commit
  */
 export function createCommit(imprint: Imprint, tileId: string): AreaChange {
-	// Find tile on board
-	const placedTile = imprint.board.cells.find((cell) => cell.tile?.id === tileId)?.tile
+	// Find tileArea on board
+	const tileArea = imprint.board.cells.find((cell) => cell.tileArea?.tile.id === tileId)?.tileArea
 
-	if (!placedTile || !placedTile.position) {
+	if (!tileArea) {
 		throw new Error(`Cannot remove tile: tile ${tileId} not found on board`)
 	}
+
+	const placedTile = tileArea.tile
 
 	const change: AreaChange = {
 		diff: [
 			{
 				tileId: placedTile.id,
 				before: {
-					position: { x: placedTile.position.x as number, rowId: placedTile.position.rowId },
-					size: placedTile.size,
+					position: { x: tileArea.position.x, rowId: tileArea.position.rowId },
+					size: tileArea.size,
 				},
 				after: null,
 			},

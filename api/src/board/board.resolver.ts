@@ -64,7 +64,7 @@ export class BoardResolver {
 
 /**
  * Field resolvers for Cell type
- * Transforms flat Cell structure {x, rowId, tile} to nested {position: {x, rowId}, tile}
+ * Transforms flat Cell structure {x, rowId, tileArea} to nested {position: {x, rowId}, tileArea}
  */
 @Resolver("Cell")
 export class CellResolver {
@@ -75,19 +75,4 @@ export class CellResolver {
       rowId: cell.rowId,
     };
   }
-}
-
-/**
- * Field resolvers for Tile type
- * Tiles now store size as TileAreaSize enum directly, so no conversion needed
- */
-@Resolver("Tile")
-export class TileResolver {
-  @ResolveField("position")
-  position(@Parent() tile: Tile) {
-    // Tile already has position field, just return it
-    return tile.position;
-  }
-
-  // Size field resolver removed - tiles now use TileAreaSize enum directly
 }

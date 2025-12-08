@@ -9,6 +9,7 @@ export type {
 	Row,
 	Cell,
 	Tile,
+	TileArea,
 	Imprint,
 	RowChange,
 	RowChangeItem,
@@ -19,7 +20,7 @@ export type {
 } from "./types"
 
 // Re-export helpers
-export { sizeToWidthHeight, findTileInImprint, tileForPool } from "./helpers"
+export { sizeToWidthHeight, findTileInImprint, createTileArea } from "./helpers"
 
 // Row actions
 export * as InsertRow from "./rows/insert"

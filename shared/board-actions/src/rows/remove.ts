@@ -3,8 +3,8 @@
  * Shared between client and server
  */
 
-import type { Imprint, Board, Row, Tile, RowChange } from "../types";
-import { tileForPool } from "../helpers";
+import type { Imprint, Board, Row, TileArea, RowChange } from "../types";
+import { sizeToWidthHeight, createTileArea } from "../helpers";
 
 /**
  * Private: Check if UNDO can be reverted
@@ -39,10 +39,10 @@ function revertCommit(imprint: Imprint, change: RowChange): Imprint {
 
   // Create empty cells for the row
   const newCells = [
-    { position: { x: 0, rowId: item.rowId }, tile: null },
-    { position: { x: 1, rowId: item.rowId }, tile: null },
-    { position: { x: 2, rowId: item.rowId }, tile: null },
-    { position: { x: 3, rowId: item.rowId }, tile: null },
+    { position: { x: 0, rowId: item.rowId }, tileArea: null },
+    { position: { x: 1, rowId: item.rowId }, tileArea: null },
+    { position: { x: 2, rowId: item.rowId }, tileArea: null },
+    { position: { x: 3, rowId: item.rowId }, tileArea: null },
   ];
 
   let updatedCells = [...imprint.board.cells, ...newCells];
@@ -58,18 +58,25 @@ function revertCommit(imprint: Imprint, change: RowChange): Imprint {
         continue;
       }
 
-      // Restore tile on board at original position
-      const restoredTile: Tile = {
-        ...tile,
-        boardId: imprint.board.id,
-        position: { x: tilePos.x, rowId: item.rowId },
-        size: tilePos.size, // Use original size from commit
-      };
+      // Create TileArea for restored tile
+      const tileArea = createTileArea(
+        tile,
+        { x: tilePos.x, rowId: item.rowId },
+        tilePos.size
+      );
 
-      // Update cells - set tile at position
+      // Calculate occupied cells for multi-cell tiles
+      const { width } = sizeToWidthHeight(tilePos.size);
+
+      // Update cells - set tileArea in all occupied cells
       updatedCells = updatedCells.map((cell) => {
-        if (cell.position.rowId === item.rowId && cell.position.x === tilePos.x) {
-          return { ...cell, tile: restoredTile };
+        const isOccupied =
+          cell.position.rowId === item.rowId &&
+          cell.position.x >= tilePos.x &&
+          cell.position.x < tilePos.x + width;
+
+        if (isOccupied) {
+          return { ...cell, tileArea };
         }
         return cell;
       });
@@ -118,10 +125,15 @@ export function commit(imprint: Imprint, change: RowChange): Imprint {
 
   const item = change.diff[0];
 
-  // Find all tiles in the row being removed
-  const tilesInRow = imprint.board.cells
-    .filter((c) => c.position.rowId === item.rowId && c.tile)
-    .map((c) => c.tile!);
+  // Find all unique tileAreas in the row being removed
+  // Use Set to avoid duplicates (same tileArea appears in multiple cells for multi-cell tiles)
+  const tileAreasInRow = new Set<TileArea>();
+  imprint.board.cells
+    .filter((c) => c.position.rowId === item.rowId && c.tileArea)
+    .forEach((c) => tileAreasInRow.add(c.tileArea!));
+
+  // Extract pure tiles from tileAreas
+  const tilesInRow = Array.from(tileAreasInRow).map((ta) => ta.tile);
 
   const removedRow = imprint.board.rows.find((r) => r.id === item.rowId)!;
   const removedOrder = removedRow.order;
@@ -140,9 +152,8 @@ export function commit(imprint: Imprint, change: RowChange): Imprint {
     (c) => c.position.rowId !== item.rowId,
   );
 
-  // Add all tiles to pool
-  const tilesForPool = tilesInRow.map((t) => tileForPool(t));
-  const newPool = [...imprint.pool, ...tilesForPool];
+  // Add all pure tiles to pool (tiles in tileAreas are already pure)
+  const newPool = [...imprint.pool, ...tilesInRow];
 
   return {
     ...imprint,

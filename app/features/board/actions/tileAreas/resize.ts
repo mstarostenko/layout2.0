@@ -20,13 +20,14 @@ import type {
  * @returns AreaChange commit
  */
 export function createCommit(imprint: Imprint, tileId: string, newSize: Dimensions): AreaChange {
-	// Find tile on board
-	const placedTile = imprint.board.cells.find((cell) => cell.tile?.id === tileId)?.tile
+	// Find tileArea on board
+	const tileArea = imprint.board.cells.find((cell) => cell.tileArea?.tile.id === tileId)?.tileArea
 
-	if (!placedTile || !placedTile.position) {
+	if (!tileArea) {
 		throw new Error(`Cannot resize tile: tile ${tileId} not found on board`)
 	}
 
+	const placedTile = tileArea.tile
 	const newAreaSize = dimensionsToSize(newSize.width, newSize.height)
 
 	const change: AreaChange = {
@@ -34,11 +35,11 @@ export function createCommit(imprint: Imprint, tileId: string, newSize: Dimensio
 			{
 				tileId: placedTile.id,
 				before: {
-					position: { x: placedTile.position.x as number, rowId: placedTile.position.rowId },
-					size: placedTile.size,
+					position: { x: tileArea.position.x, rowId: tileArea.position.rowId },
+					size: tileArea.size,
 				},
 				after: {
-					position: { x: placedTile.position.x as number, rowId: placedTile.position.rowId },
+					position: { x: tileArea.position.x, rowId: tileArea.position.rowId },
 					size: newAreaSize,
 				},
 			},

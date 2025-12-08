@@ -4,7 +4,7 @@
  */
 
 import { useMemo, useState } from "react"
-import type { Board as BoardType, Cell, Row, Tile } from "~/types/board"
+import type { Board as BoardType, Cell, Row, Tile, TileArea } from "~/types/board"
 import { BoardCell } from "./BoardCell"
 import { BoardTile } from "./BoardTile"
 
@@ -36,16 +36,17 @@ export function Board({
 	// Track which row's remove button is being hovered
 	const [hoveredRemoveRowId, setHoveredRemoveRowId] = useState<string | null>(null)
 
-	// Get tiles that are placed on this board
-	// Tiles are now embedded in cells, so extract unique tiles from cells
-	const placedTiles = useMemo(() => {
-		const tilesMap = new Map<string, Tile>()
+	// Get tileAreas that are placed on this board
+	// TileAreas are embedded in cells, so extract unique tileAreas from cells
+	const placedTileAreas = useMemo(() => {
+		const tileAreasMap = new Map<string, TileArea>()
 		for (const cell of board.cells) {
-			if (cell.tile !== null) {
-				tilesMap.set(cell.tile.id, cell.tile)
+			if (cell.tileArea !== null) {
+				// Use tile ID as key to avoid duplicates (multi-cell tiles have same tileArea)
+				tileAreasMap.set(cell.tileArea.tile.id, cell.tileArea)
 			}
 		}
-		return Array.from(tilesMap.values())
+		return Array.from(tileAreasMap.values())
 	}, [board.cells])
 
 	// Organize cells by row using stable Row IDs
@@ -178,13 +179,13 @@ export function Board({
 					{/* Tiles overlay */}
 					<div className="pointer-events-none absolute inset-0">
 						<div className="pointer-events-auto relative h-full w-full">
-							{placedTiles.map((tile) => (
+							{placedTileAreas.map((tileArea) => (
 								<BoardTile
-									key={tile.id}
-									tile={tile}
+									key={tileArea.tile.id}
+									tileArea={tileArea}
 									board={board}
 									onResize={(newSize) => {
-										onTileResize?.(tile.id, newSize)
+										onTileResize?.(tileArea.tile.id, newSize)
 									}}
 								/>
 							))}

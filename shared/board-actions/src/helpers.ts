@@ -2,7 +2,7 @@
  * Helper functions for board operations
  */
 
-import type { Imprint, Tile } from "./types"
+import type { Imprint, Tile, TileArea } from "./types"
 
 /**
  * Convert TileAreaSize enum string to width/height dimensions
@@ -20,26 +20,30 @@ export function sizeToWidthHeight(size: string): { width: 1 | 2 | 3; height: 1 |
 
 /**
  * Find tile anywhere in imprint (pool or board)
- * Checks pool first, then board cells
+ * Checks pool first, then board cells (in tileArea)
  */
 export function findTileInImprint(imprint: Imprint, tileId: string): Tile | undefined {
 	// Check pool first
 	const poolTile = imprint.pool.find((t) => t.id === tileId)
 	if (poolTile) return poolTile
 
-	// Check board cells
-	const cell = imprint.board.cells.find((c) => c.tile?.id === tileId)
-	return cell?.tile ?? undefined
+	// Check board cells (now in tileArea)
+	const cell = imprint.board.cells.find((c) => c.tileArea?.tile.id === tileId)
+	return cell?.tileArea?.tile ?? undefined
 }
 
 /**
- * Create tile for pool (reset boardId and position to null)
- * Used when moving tiles from board to pool
+ * Create TileArea from tile and placement metadata
+ * Used when placing tiles on board
  */
-export function tileForPool(tile: Tile): Tile {
+export function createTileArea(
+	tile: Tile,
+	position: { x: number; rowId: string },
+	size: string,
+): TileArea {
 	return {
-		...tile,
-		boardId: null,
-		position: null,
+		position,
+		size,
+		tile,
 	}
 }

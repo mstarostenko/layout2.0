@@ -25,14 +25,16 @@ export const GET_IMPRINT_QUERY = `
             x
             rowId
           }
-          tile {
-            id
-            boardId
+          tileArea {
             position {
               x
               rowId
             }
             size
+            tile {
+              id
+              title
+            }
           }
         }
         updatedAt
@@ -40,12 +42,7 @@ export const GET_IMPRINT_QUERY = `
       }
       pool {
         id
-        boardId
-        position {
-          x
-          rowId
-        }
-        size
+        title
       }
     }
   }
@@ -77,14 +74,16 @@ export const APPLY_SECTION_CHANGES_MUTATION = `
               x
               rowId
             }
-            tile {
-              id
-              boardId
+            tileArea {
               position {
                 x
                 rowId
               }
               size
+              tile {
+                id
+                title
+              }
             }
           }
           updatedAt
@@ -92,12 +91,7 @@ export const APPLY_SECTION_CHANGES_MUTATION = `
         }
         pool {
           id
-          boardId
-          position {
-            x
-            rowId
-          }
-          size
+          title
         }
       }
       problems {
@@ -118,14 +112,16 @@ export const APPLY_SECTION_CHANGES_MUTATION = `
                 x
                 rowId
               }
-              tile {
-                id
-                boardId
+              tileArea {
                 position {
                   x
                   rowId
                 }
                 size
+                tile {
+                  id
+                  title
+                }
               }
             }
             updatedAt
@@ -133,12 +129,7 @@ export const APPLY_SECTION_CHANGES_MUTATION = `
           }
           pool {
             id
-            boardId
-            position {
-              x
-              rowId
-            }
-            size
+            title
           }
         }
       }
@@ -172,14 +163,16 @@ export const APPLY_ROW_CHANGES_MUTATION = `
               x
               rowId
             }
-            tile {
-              id
-              boardId
+            tileArea {
               position {
                 x
                 rowId
               }
               size
+              tile {
+                id
+                title
+              }
             }
           }
           updatedAt
@@ -187,12 +180,7 @@ export const APPLY_ROW_CHANGES_MUTATION = `
         }
         pool {
           id
-          boardId
-          position {
-            x
-            rowId
-          }
-          size
+          title
         }
       }
       problems {
@@ -213,14 +201,16 @@ export const APPLY_ROW_CHANGES_MUTATION = `
                 x
                 rowId
               }
-              tile {
-                id
-                boardId
+              tileArea {
                 position {
                   x
                   rowId
                 }
                 size
+                tile {
+                  id
+                  title
+                }
               }
             }
             updatedAt
@@ -228,12 +218,7 @@ export const APPLY_ROW_CHANGES_MUTATION = `
           }
           pool {
             id
-            boardId
-            position {
-              x
-              rowId
-            }
-            size
+            title
           }
         }
       }
@@ -267,14 +252,16 @@ export const APPLY_AREA_CHANGES_MUTATION = `
               x
               rowId
             }
-            tile {
-              id
-              boardId
+            tileArea {
               position {
                 x
                 rowId
               }
               size
+              tile {
+                id
+                title
+              }
             }
           }
           updatedAt
@@ -282,12 +269,7 @@ export const APPLY_AREA_CHANGES_MUTATION = `
         }
         pool {
           id
-          boardId
-          position {
-            x
-            rowId
-          }
-          size
+          title
         }
       }
       problems {
@@ -308,14 +290,16 @@ export const APPLY_AREA_CHANGES_MUTATION = `
                 x
                 rowId
               }
-              tile {
-                id
-                boardId
+              tileArea {
                 position {
                   x
                   rowId
                 }
                 size
+                tile {
+                  id
+                  title
+                }
               }
             }
             updatedAt
@@ -323,12 +307,7 @@ export const APPLY_AREA_CHANGES_MUTATION = `
           }
           pool {
             id
-            boardId
-            position {
-              x
-              rowId
-            }
-            size
+            title
           }
         }
       }

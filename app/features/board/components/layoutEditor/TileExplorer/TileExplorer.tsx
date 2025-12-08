@@ -12,8 +12,9 @@ interface TileExplorerProps {
 }
 
 export function TileExplorer({ tiles, loading }: TileExplorerProps) {
-	// Filter to show only tiles that are not on the board (in TileExplorer)
-	const availableTiles = tiles.filter((tile) => tile.boardId === null)
+	// Tiles passed to TileExplorer are already filtered pool tiles
+	// (filtering happens in useBoard hook - tiles not in board cells)
+	const availableTiles = tiles
 
 	return (
 		<div className="flex h-full w-80 flex-col border-gray-300 border-r-2 bg-gray-100">

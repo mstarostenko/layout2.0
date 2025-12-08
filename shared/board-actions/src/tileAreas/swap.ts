@@ -3,17 +3,15 @@
  * Shared between client and server
  */
 
-import type { Imprint, Board, Tile, AreaChange } from "../types"
-import { sizeToWidthHeight, findTileInImprint } from "../helpers"
+import type { Imprint, Board, TileArea, AreaChange } from "../types"
+import { sizeToWidthHeight, findTileInImprint, createTileArea } from "../helpers"
 
 /**
- * Update board cells after placing a tile
+ * Update board cells after placing a tileArea
  */
-function updateBoardCellsAfterPlacement(board: Board, tile: Tile): Board {
-	if (!tile.position) return board
-
-	const tilePos = tile.position
-	const { width, height } = sizeToWidthHeight(tile.size)
+function updateBoardCellsAfterPlacement(board: Board, tileArea: TileArea): Board {
+	const tilePos = tileArea.position
+	const { width, height } = sizeToWidthHeight(tileArea.size)
 
 	const startRow = board.rows.find((r) => r.id === tilePos.rowId)
 	if (!startRow) {
@@ -31,7 +29,7 @@ function updateBoardCellsAfterPlacement(board: Board, tile: Tile): Board {
 			cell.position.x >= tilePos.x && cell.position.x < tilePos.x + width && occupiedRowIds.has(cell.position.rowId)
 
 		if (isOccupied) {
-			return { ...cell, tile }
+			return { ...cell, tileArea }
 		}
 		return cell
 	})
@@ -44,12 +42,12 @@ function updateBoardCellsAfterPlacement(board: Board, tile: Tile): Board {
 }
 
 /**
- * Update board cells after removing a tile
+ * Update board cells after removing a tileArea
  */
 function updateBoardCellsAfterRemoval(board: Board, tileId: string): Board {
 	const newCells = board.cells.map((cell) => {
-		if (cell.tile?.id === tileId) {
-			return { ...cell, tile: null }
+		if (cell.tileArea?.tile.id === tileId) {
+			return { ...cell, tileArea: null }
 		}
 		return cell
 	})
@@ -71,7 +69,7 @@ function canRevertCommit(_imprint: Imprint, _change: AreaChange): boolean {
 
 /**
  * Private: Revert SWAP_TILE (pure application without checks)
- * UNDO for SWAP means return tiles to before positions
+ * UNDO for SWAP means return tileAreas to before positions
  */
 function revertCommit(imprint: Imprint, change: AreaChange): Imprint {
 	let updated = imprint.board
@@ -82,14 +80,10 @@ function revertCommit(imprint: Imprint, change: AreaChange): Imprint {
 		// Remove from current position
 		updated = updateBoardCellsAfterRemoval(updated, tile.id)
 
-		// Place at after position (after inversion)
-		const updatedTile: Tile = {
-			...tile,
-			position: item.after!.position,
-			size: item.after!.size,
-		}
+		// Create TileArea at after position (after inversion)
+		const tileArea = createTileArea(tile, item.after!.position, item.after!.size)
 
-		updated = updateBoardCellsAfterPlacement(updated, updatedTile)
+		updated = updateBoardCellsAfterPlacement(updated, tileArea)
 	}
 
 	return {
@@ -126,7 +120,7 @@ export function canCommit(imprint: Imprint, change: AreaChange): boolean {
 /**
  * Commit SWAP_TILE change to imprint
  * Pure transformation - assumes canCommit was called
- * Processes all items in the swap (both tiles)
+ * Processes all items in the swap (both tileAreas)
  */
 export function commit(imprint: Imprint, change: AreaChange): Imprint {
 	if (change.meta.source === "UNDO") {
@@ -141,14 +135,10 @@ export function commit(imprint: Imprint, change: AreaChange): Imprint {
 		// Remove from old position
 		updated = updateBoardCellsAfterRemoval(updated, tile.id)
 
-		// Place at new position
-		const updatedTile: Tile = {
-			...tile,
-			position: item.after!.position,
-			size: item.after!.size,
-		}
+		// Create TileArea at new position
+		const tileArea = createTileArea(tile, item.after!.position, item.after!.size)
 
-		updated = updateBoardCellsAfterPlacement(updated, updatedTile)
+		updated = updateBoardCellsAfterPlacement(updated, tileArea)
 	}
 
 	return {

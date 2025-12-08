@@ -3,16 +3,16 @@
  * Shared between client and server
  */
 
-import type { Imprint, Board, Tile, AreaChange } from "../types"
-import { sizeToWidthHeight, findTileInImprint, tileForPool } from "../helpers"
+import type { Imprint, Board, TileArea, AreaChange } from "../types"
+import { sizeToWidthHeight, findTileInImprint, createTileArea } from "../helpers"
 
 /**
- * Update board cells after removing a tile
+ * Update board cells after removing a tileArea
  */
 function updateBoardCellsAfterRemoval(board: Board, tileId: string): Board {
 	const newCells = board.cells.map((cell) => {
-		if (cell.tile?.id === tileId) {
-			return { ...cell, tile: null }
+		if (cell.tileArea?.tile.id === tileId) {
+			return { ...cell, tileArea: null }
 		}
 		return cell
 	})
@@ -34,25 +34,18 @@ function canRevertCommit(_imprint: Imprint, _change: AreaChange): boolean {
 
 /**
  * Private: Revert REMOVE_TILE (pure application without checks)
- * UNDO for REMOVE means PLACE the tile back on board and REMOVE from pool
+ * UNDO for REMOVE means PLACE the tileArea back on board and REMOVE tile from pool
  */
 function revertCommit(imprint: Imprint, change: AreaChange): Imprint {
 	const item = change.diff[0]
 	const tile = findTileInImprint(imprint, item.tileId)!
 
-	// Place tile back on board at after position (after inversion)
-	const updatedTile: Tile = {
-		...tile,
-		boardId: imprint.board.id,
-		position: item.after!.position,
-		size: item.after!.size,
-	}
+	// Create TileArea for placement (after inversion, after has the position)
+	const tileArea = createTileArea(tile, item.after!.position, item.after!.size)
 
-	// Update cells to place tile
-	if (!updatedTile.position) return imprint
-
-	const tilePos = updatedTile.position
-	const { width, height } = sizeToWidthHeight(updatedTile.size)
+	// Update cells to place tileArea
+	const tilePos = tileArea.position
+	const { width, height } = sizeToWidthHeight(tileArea.size)
 
 	const startRow = imprint.board.rows.find((r) => r.id === tilePos.rowId)
 	if (!startRow) return imprint
@@ -67,7 +60,7 @@ function revertCommit(imprint: Imprint, change: AreaChange): Imprint {
 			cell.position.x >= tilePos.x && cell.position.x < tilePos.x + width && occupiedRowIds.has(cell.position.rowId)
 
 		if (isOccupied) {
-			return { ...cell, tile: updatedTile }
+			return { ...cell, tileArea }
 		}
 		return cell
 	})
@@ -103,7 +96,7 @@ export function canCommit(imprint: Imprint, change: AreaChange): boolean {
 /**
  * Commit REMOVE_TILE change to imprint
  * Pure transformation - assumes canCommit was called
- * USER: Remove tile from board, add to pool
+ * USER: Remove tileArea from board, add pure tile to pool
  */
 export function commit(imprint: Imprint, change: AreaChange): Imprint {
 	if (change.meta.source === "UNDO") {
@@ -111,12 +104,18 @@ export function commit(imprint: Imprint, change: AreaChange): Imprint {
 	}
 
 	const item = change.diff[0]
-	const tile = findTileInImprint(imprint, item.tileId)!
 
-	const newBoard = updateBoardCellsAfterRemoval(imprint.board, tile.id)
+	// Find tileArea on board
+	const cell = imprint.board.cells.find((c) => c.tileArea?.tile.id === item.tileId)
+	const tileArea = cell?.tileArea
 
-	// Add tile to pool
-	const newPool = [...imprint.pool, tileForPool(tile)]
+	if (!tileArea) return imprint
+
+	// Remove tileArea from board
+	const newBoard = updateBoardCellsAfterRemoval(imprint.board, item.tileId)
+
+	// Add pure tile to pool (tile in tileArea is already pure)
+	const newPool = [...imprint.pool, tileArea.tile]
 
 	return {
 		...imprint,

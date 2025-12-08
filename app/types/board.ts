@@ -47,18 +47,17 @@ export interface Cell {
 		x: number // 0-3
 		rowId: string // References Row.id
 	}
-	tile: Tile | null // null means empty cell
+	tileArea: TileArea | null // null means empty cell (changed from tile to tileArea)
 }
 
 /**
  * A tile that can be placed on the board or exist in TileExplorer
+ * Tiles are pure data objects with only id and title
+ * Position and size are stored in TileArea, not in Tile
  */
 export interface Tile {
 	id: string
-	boardId: string | null // null if in TileExplorer, boardId if placed
-	position: Position | null // null if in TileExplorer
-	size: TileAreaSize // TileAreaSize enum (e.g., "w1h1", "w2h3")
-	// Additional metadata can be added here as needed
+	title: string
 }
 
 /**
