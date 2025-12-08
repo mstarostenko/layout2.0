@@ -352,6 +352,14 @@ export function useBoard({ boardId, onConflict }: UseBoardOptions) {
       (op) => op.status === OperationStatus.PENDING,
     );
 
+    devLog("[Queue Processor] Fired:", {
+      queueLength: queue.length,
+      pendingOpsLength: pendingOps.length,
+      isProcessing,
+      refGuard: queueContextRef.current.processingOpId,
+      fetcherState: fetcher.state,
+    });
+
     // CRITICAL: Check ref guard FIRST before any other checks
     // This prevents race condition when fetcher.submit() triggers re-render
     if (queueContextRef.current.processingOpId !== null) {
@@ -364,6 +372,11 @@ export function useBoard({ boardId, onConflict }: UseBoardOptions) {
 
     // Don't process if already processing or no pending ops
     if (isProcessing || pendingOps.length === 0) {
+      devLog("[Queue Processor] Skipping:", {
+        reason: isProcessing ? "already processing" : "no pending ops",
+        isProcessing,
+        pendingOpsLength: pendingOps.length,
+      });
       return;
     }
 
@@ -647,6 +660,15 @@ export function useBoard({ boardId, onConflict }: UseBoardOptions) {
       source,
     };
 
+    devLog("[enqueueOperation] Adding operation:", {
+      operationId: operation.id,
+      operationType: diff.meta.operationType,
+      source,
+      currentQueueLength: queue.length,
+      isProcessing,
+      refGuard: queueContextRef.current.processingOpId,
+    });
+
     // Add to queue - this will trigger useMemo to recompute optimistic state
     setQueue((prev) => [...prev, operation]);
   };
@@ -695,11 +717,23 @@ export function useBoard({ boardId, onConflict }: UseBoardOptions) {
    * and enqueues the inverse operation to send to server.
    */
   const undo = () => {
+    devLog("[undo] Called:", {
+      canUndo: historyManager.canUndo,
+      pastLength: historyManager.history.past.length,
+      queueLength: queue.length,
+    });
+
     const commit = historyManager.undo();
 
     if (!commit) {
+      devLog("[undo] No commit returned from historyManager.undo()");
       return;
     }
+
+    devLog("[undo] Got commit from history:", {
+      operationType: commit.meta.operationType,
+      originalSource: commit.meta.source,
+    });
 
     // Set source to UNDO immutably
     const undoCommit = {
@@ -710,6 +744,7 @@ export function useBoard({ boardId, onConflict }: UseBoardOptions) {
       },
     } as RowChange | AreaChange;
 
+    devLog("[undo] Enqueueing UNDO operation");
     enqueueOperation(undoCommit, DiffSource.UNDO);
   };
 
@@ -751,11 +786,23 @@ export function useBoard({ boardId, onConflict }: UseBoardOptions) {
    * They will be processed sequentially with proper conflict resolution
    */
   const redo = () => {
+    devLog("[redo] Called:", {
+      canRedo: historyManager.canRedo,
+      futureLength: historyManager.history.future.length,
+      queueLength: queue.length,
+    });
+
     const commit = historyManager.redo();
 
     if (!commit) {
+      devLog("[redo] No commit returned from historyManager.redo()");
       return;
     }
+
+    devLog("[redo] Got commit from history:", {
+      operationType: commit.meta.operationType,
+      originalSource: commit.meta.source,
+    });
 
     // Set source to REDO immutably
     const redoCommit = {
@@ -766,6 +813,7 @@ export function useBoard({ boardId, onConflict }: UseBoardOptions) {
       },
     } as RowChange | AreaChange;
 
+    devLog("[redo] Enqueueing REDO operation");
     enqueueOperation(redoCommit, DiffSource.REDO);
   };
 

@@ -75,58 +75,57 @@ export function useHistory(): UseHistoryReturn {
 	 * Returns the inverted diff to apply
 	 */
 	const undo = useCallback((): BatchDiff | null => {
-		let diffToUndo: BatchDiff | null = null
+		// Check if there's anything to undo BEFORE updating state
+		if (history.past.length === 0) {
+			return null
+		}
 
-		setHistory((prev) => {
-			if (prev.past.length === 0) return prev
+		const previousDiff = history.past[history.past.length - 1]
+		const newPast = history.past.slice(0, -1)
 
-			const previousDiff = prev.past[prev.past.length - 1]
-			const newPast = prev.past.slice(0, -1)
+		// Invert the diff based on operation type
+		let diffToUndo: BatchDiff
+		if (
+			previousDiff.meta.operationType === "PLACE_TILE" ||
+			previousDiff.meta.operationType === "RESIZE_TILE" ||
+			previousDiff.meta.operationType === "REMOVE_TILE" ||
+			previousDiff.meta.operationType === "SWAP_TILE"
+		) {
+			diffToUndo = invertAreaChange(previousDiff as AreaChange)
+		} else {
+			diffToUndo = invertRowChange(previousDiff as RowChange)
+		}
 
-			// Invert the diff based on operation type
-			if (
-				previousDiff.meta.operationType === "PLACE_TILE" ||
-				previousDiff.meta.operationType === "RESIZE_TILE" ||
-				previousDiff.meta.operationType === "REMOVE_TILE" ||
-				previousDiff.meta.operationType === "SWAP_TILE"
-			) {
-				diffToUndo = invertAreaChange(previousDiff as AreaChange)
-			} else {
-				diffToUndo = invertRowChange(previousDiff as RowChange)
-			}
-
-			return {
-				past: newPast,
-				future: [previousDiff, ...prev.future],
-			}
+		// Update history state
+		setHistory({
+			past: newPast,
+			future: [previousDiff, ...history.future],
 		})
 
 		return diffToUndo
-	}, [])
+	}, [history])
 
 	/**
 	 * Redo the last undone operation
 	 * Returns the diff to apply
 	 */
 	const redo = useCallback((): BatchDiff | null => {
-		let diffToRedo: BatchDiff | null = null
+		// Check if there's anything to redo BEFORE updating state
+		if (history.future.length === 0) {
+			return null
+		}
 
-		setHistory((prev) => {
-			if (prev.future.length === 0) return prev
+		const nextDiff = history.future[0]
+		const newFuture = history.future.slice(1)
 
-			const nextDiff = prev.future[0]
-			const newFuture = prev.future.slice(1)
-
-			diffToRedo = nextDiff
-
-			return {
-				past: [...prev.past, nextDiff],
-				future: newFuture,
-			}
+		// Update history state
+		setHistory({
+			past: [...history.past, nextDiff],
+			future: newFuture,
 		})
 
-		return diffToRedo
-	}, [])
+		return nextDiff
+	}, [history])
 
 	return {
 		history: {
